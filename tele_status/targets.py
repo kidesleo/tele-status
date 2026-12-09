@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
 
-from .limits import DOWNLOAD_MAX_BYTES
+from .limits import CLOUDFLARE_DOWNLOAD_BYTES, LINE_SPEED_STREAMS
 
 TARGET_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 SCOPE = re.compile(r"^[a-z][a-z-]{0,31}$")
@@ -17,6 +17,7 @@ class Target:
     group: str
     page: str
     download: str | None = None
+    download_streams: int = 1
     lon: float | None = None
     lat: float | None = None
     verify_tls: bool = True
@@ -49,7 +50,8 @@ PYPI_TEST_FILE = ("https://files.pythonhosted.org/packages/9e/3e/3757f304c704f2f
 TARGETS = (
     Target("cloudflare", "Cloudflare", "Addis Ababa", "ethiopia", "ethiopia", lon=38.74, lat=9.03,
            page="https://speed.cloudflare.com/__down?bytes=0",
-           download=f"https://speed.cloudflare.com/__down?bytes={DOWNLOAD_MAX_BYTES}"),
+           download=f"https://speed.cloudflare.com/__down?bytes={CLOUDFLARE_DOWNLOAD_BYTES}",
+           download_streams=LINE_SPEED_STREAMS),
     Target("ethiotelecom", "Ethio Telecom", "Addis Ababa", "ethiopia", "ethiopia", lon=38.76, lat=9.01,
            page="https://www.ethiotelecom.et/", verify_tls=False),
     Target("telebirr", "Telebirr", "Addis Ababa", "ethiopia", "ethiopia", lon=38.75, lat=9.02,

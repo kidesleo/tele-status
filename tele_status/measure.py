@@ -5,15 +5,18 @@ import re
 import socket
 import ssl
 import subprocess
+import threading
 import time
 import urllib.request
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from .limits import (DOWNLOAD_MAX_BYTES, DOWNLOAD_MAX_SECONDS, PAGE_MAX_BYTES, PAGE_TIMEOUT_SECONDS, PING_COUNT,
-                     PING_HOSTS, UPLOAD_BYTES, UPLOAD_URL, USER_AGENT, VERSION)
+from .limits import (BURST_WINDOW_SECONDS, LINE_SPEED_STREAMS, PAGE_MAX_BYTES, PAGE_TIMEOUT_SECONDS, PING_COUNT,
+                     PING_HOSTS, SAMPLE_SECONDS, STREAM_TIMEOUT_SECONDS, TRANSFER_SECONDS, UPLOAD_BLOCK_BYTES,
+                     UPLOAD_REQUEST_BYTES, UPLOAD_URL, USER_AGENT, VERSION, WARMUP_SECONDS)
 from .targets import TARGETS
 
 
@@ -29,6 +32,7 @@ class Transfer:
     bytes: int = 0
     seconds: float = 0
     mbps: float | None = None
+    burst_mbps: float | None = None
     error: str | None = None
 
 
@@ -72,6 +76,10 @@ class TimedConnection:
     started: float
 
 
+class HttpStatusError(Exception):
+    pass
+
+
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
@@ -91,6 +99,8 @@ def describe_error(error):
         return "connection reset"
     if isinstance(error, ssl.SSLError):
         return "TLS failed"
+    if isinstance(error, HttpStatusError):
+        return str(error)
     return f"{type(error).__name__}: {error}"[:120]
 
 
@@ -147,51 +157,154 @@ def check_page(target):
     return check
 
 
-def measure_download(url):
-    transfer = Transfer()
-    opened = None
-    body_start = None
-    try:
-        opened = open_https(url, True, DOWNLOAD_MAX_SECONDS + 5)
+class Sample(NamedTuple):
+    seconds: float
+    bytes: int
+
+
+class TransferProgress:
+    def __init__(self):
+        self.bytes = 0
+        self.errors = []
+        self.stopped = threading.Event()
+        self.first_stream_settled = threading.Event()
+        self._connections = []
+        self._lock = threading.Lock()
+
+    def connected(self, connection):
+        with self._lock:
+            self._connections.append(connection)
+        self.first_stream_settled.set()
+
+    def add(self, byte_count):
+        with self._lock:
+            self.bytes += byte_count
+
+    def failed(self, error):
+        with self._lock:
+            self.errors.append(describe_error(error))
+        self.first_stream_settled.set()
+
+    def stop(self):
+        """Ends every stream now, including one that is blocked waiting on the network."""
+        self.stopped.set()
+        with self._lock:
+            for connection in self._connections:
+                try:
+                    connection.sock.shutdown(socket.SHUT_RDWR)
+                except (OSError, AttributeError):
+                    pass
+
+
+def megabits_per_second(byte_count, seconds):
+    return round(byte_count * 8 / seconds / 1_000_000, 3)
+
+
+def steady_start_seconds(samples):
+    return min(WARMUP_SECONDS, samples[-1].seconds / 2)
+
+
+def steady_mbps(samples):
+    end = samples[-1]
+    if not end.bytes:
+        return None
+    steady_start = steady_start_seconds(samples)
+    start = next(sample for sample in samples if sample.seconds >= steady_start)
+    if start.seconds == end.seconds:
+        start = samples[0]
+    return megabits_per_second(end.bytes - start.bytes, end.seconds - start.seconds)
+
+
+def burst_mbps(samples):
+    """The fastest BURST_WINDOW_SECONDS of the warm-up, which is where a line that runs above its plan at first
+    shows it."""
+    if not samples[-1].bytes:
+        return None
+    steady_start = steady_start_seconds(samples)
+    window_speeds = []
+    for index, window_end in enumerate(samples):
+        if window_end.seconds > steady_start:
+            break
+        window_start = next((sample for sample in reversed(samples[:index])
+                             if window_end.seconds - sample.seconds >= BURST_WINDOW_SECONDS), None)
+        if window_start:
+            window_speeds.append(megabits_per_second(window_end.bytes - window_start.bytes,
+                                                     window_end.seconds - window_start.seconds))
+    return max(window_speeds, default=None)
+
+
+def download_repeatedly(opened, progress):
+    while not progress.stopped.is_set():
         opened.connection.request("GET", opened.path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
-        opened.connection.sock.settimeout(DOWNLOAD_MAX_SECONDS)
         response = opened.connection.getresponse()
-        if response.status >= 400:
-            transfer.error = f"HTTP {response.status}"
-            return transfer
-        body_start = time.monotonic()
-        while transfer.bytes < DOWNLOAD_MAX_BYTES and time.monotonic() - body_start < DOWNLOAD_MAX_SECONDS:
-            chunk = response.read1(65536)
-            if not chunk:
-                break
-            transfer.bytes += len(chunk)
-    except Exception as error:
-        transfer.error = describe_error(error)
-    finally:
-        if opened:
-            opened.connection.close()
-    seconds = time.monotonic() - body_start if body_start else 0
-    transfer.seconds = round(seconds, 2)
-    transfer.mbps = round(transfer.bytes * 8 / seconds / 1_000_000, 3) if seconds > 0 and transfer.bytes else None
-    return transfer
+        if response.status != 200:
+            raise HttpStatusError(f"HTTP {response.status}")
+        received = 0
+        while chunk := response.read1(65536):
+            received += len(chunk)
+            progress.add(len(chunk))
+            if progress.stopped.is_set():
+                return
+        if not received:
+            raise HttpStatusError("empty answer")
 
 
-def measure_upload():
-    body = os.urandom(UPLOAD_BYTES)
+def upload_repeatedly(opened, progress):
+    block = os.urandom(UPLOAD_BLOCK_BYTES)
+    connection = opened.connection
+    while not progress.stopped.is_set():
+        connection.putrequest("POST", opened.path)
+        connection.putheader("User-Agent", USER_AGENT)
+        connection.putheader("Content-Type", "application/octet-stream")
+        connection.putheader("Content-Length", str(UPLOAD_REQUEST_BYTES))
+        connection.endheaders()
+        for _ in range(UPLOAD_REQUEST_BYTES // UPLOAD_BLOCK_BYTES):
+            if progress.stopped.is_set():
+                return
+            connection.send(block)
+            progress.add(len(block))
+        response = connection.getresponse()
+        response.read()
+        if response.status != 200:
+            raise HttpStatusError(f"HTTP {response.status}")
+
+
+def run_stream(move_bytes, url, progress):
     opened = None
     try:
-        opened = open_https(UPLOAD_URL, True, 30)
-        start = time.monotonic()
-        opened.connection.request("POST", opened.path, body=body,
-                                  headers={"User-Agent": USER_AGENT, "Content-Type": "application/octet-stream"})
-        opened.connection.getresponse().read()
-        seconds = time.monotonic() - start
-        return Transfer(UPLOAD_BYTES, round(seconds, 2), round(UPLOAD_BYTES * 8 / seconds / 1_000_000, 3))
+        opened = open_https(url, True, STREAM_TIMEOUT_SECONDS)
+        progress.connected(opened.connection)
+        move_bytes(opened, progress)
     except Exception as error:
-        return Transfer(error=describe_error(error))
+        if not progress.stopped.is_set():
+            progress.failed(error)
     finally:
         if opened:
             opened.connection.close()
+
+
+def measure_transfer(move_bytes, url, stream_count):
+    """Moves bytes on stream_count connections at once for TRANSFER_SECONDS. The clock starts when the first
+    connection is up, so setting connections up is not counted as transfer time."""
+    progress = TransferProgress()
+    streams = [threading.Thread(target=run_stream, args=(move_bytes, url, progress), daemon=True)
+               for _ in range(stream_count)]
+    for stream in streams:
+        stream.start()
+    progress.first_stream_settled.wait()
+    clock_start = time.monotonic()
+    samples = [Sample(0.0, 0)]
+    while True:
+        time.sleep(SAMPLE_SECONDS)
+        samples.append(Sample(time.monotonic() - clock_start, progress.bytes))
+        if samples[-1].seconds >= TRANSFER_SECONDS or not any(stream.is_alive() for stream in streams):
+            break
+    progress.stop()
+    for stream in streams:
+        stream.join(STREAM_TIMEOUT_SECONDS)
+    end = samples[-1]
+    return Transfer(end.bytes, round(end.seconds, 2), steady_mbps(samples), burst_mbps(samples),
+                    progress.errors[0] if progress.errors else None)
 
 
 def measure_ping(host):
@@ -238,8 +351,8 @@ def run_measurements(full, probe):
     if full:
         for target, check in zip(TARGETS, checks):
             if target.download:
-                check.download = measure_download(target.download)
-        upload = measure_upload()
+                check.download = measure_transfer(download_repeatedly, target.download, target.download_streams)
+        upload = measure_transfer(upload_repeatedly, UPLOAD_URL, LINE_SPEED_STREAMS)
     return {
         "version": VERSION,
         "run_id": str(uuid.uuid4()),

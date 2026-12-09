@@ -20,9 +20,13 @@ remote server ─────┘  (sent by the broadband server)    └── GE
 
 A **light run** (every 15 minutes) sends one small request to each site. It records the DNS lookup, connection, encryption handshake and time to first byte. It also sends ten pings each to 1.1.1.1 and 8.8.8.8. It uses well under 1 MB.
 
-A **full run** (hourly) adds a download from each site that has a test file, stopped at 5 MB or 10 seconds. It also uploads 2 MB to Cloudflare in Addis Ababa. A full run moves up to about 62 MB, so hourly full runs come to roughly 1.5 GB a day.
+A **full run** (every 3 hours, in place of that quarter hour's light run) adds an 8-second download from each site that has a test file, on one connection. Cloudflare in Addis Ababa gets an 8-second download and an 8-second upload, each on four connections at once, because that pair measures the line itself.
 
-A **remote run** (every 3 hours) is a full run on the remote server. The broadband server packs the probe into one file, sends it over SSH, runs it there and deletes it. The remote server needs only Python and always runs the broadband server's version.
+The first 4 seconds of every transfer are a warm-up and are left out of the speed. A connection takes time to reach full speed, and a line can run above its plan for its first seconds: a 50 Mbit/s Ethio Telecom line moves about 95 Mbit/s for two to three seconds before it settles. The fastest second of the warm-up is stored on its own as the burst speed. A file that ends before the 8 seconds are up is requested again on the same connection.
+
+A full run on a 50 Mbit/s line moves about 350 MB when the sites abroad are in their usual state, and up to about 700 MB if every site ran at the full line speed. Eight full runs a day come to roughly 3 GB.
+
+A **remote run** (every 3 hours, seven minutes after the broadband full run) is a full run on the remote server. The broadband server packs the probe into one file, sends it over SSH, runs it there and deletes it. The remote server needs only Python and always runs the broadband server's version.
 
 ## The remote server
 
@@ -79,4 +83,4 @@ No IP address is stored. Each run records only which Cloudflare data center and 
 
 ## The browser test
 
-Your browser measures ping, download and upload against Cloudflare in Addis Ababa. That is the only server here that lets a browser measure speed. Then it times one small request to each site. Sites abroad only allow timing, so your results show their response times but no download speed. Hetzner refuses browser requests altogether.
+Your browser measures ping, download and upload against Cloudflare in Addis Ababa. Download and upload follow the full run's rule: 8 seconds each, the first 4 left out. While they run, the page draws the speed second by second, so a burst at the start is visible. That is the only server here that lets a browser measure speed. Then it times one small request to each site. Sites abroad only allow timing, so your results show their response times but no download speed. Hetzner refuses browser requests altogether.

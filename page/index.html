@@ -123,6 +123,31 @@
   .metric[data-active="true"] b { color: var(--good); }
   .tester-note { margin: 10px 0 0 10px; font-size: 14px; color: var(--ink-soft); max-width: 80ch; }
 
+  .traces { margin-top: 12px; max-width: 780px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 32px; padding: 16px 22px 10px; border: 1px solid var(--rule); border-radius: 18px; background: rgba(255,255,255,.55); animation: arrive .5s ease-out both; }
+  .trace { margin: 0; min-width: 0; }
+  .trace figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .trace figcaption b { font: 700 18px/1.2 var(--condensed); }
+  .trace-status { font-size: 13.5px; color: var(--ink-soft); text-align: right; }
+  .trace[data-phase="done"] .trace-status { color: var(--ink); }
+  .trace-plot { position: relative; height: 104px; margin-top: 8px; border-bottom: 1px solid var(--rule); }
+  .trace-warmup { position: absolute; inset: 0 auto 0 0; width: var(--warmup-end); border-right: 1px dashed var(--rule); background: repeating-linear-gradient(135deg, rgba(15,27,45,.055) 0 4px, transparent 4px 8px); }
+  .trace-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .trace-area { fill: rgba(15,27,45,.09); }
+  .trace-line { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .trace-head { position: absolute; left: var(--head-x); top: var(--head-y); width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--ink); transition: left .1s linear, top .1s linear; }
+  .trace-head::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--ink); animation: pulse 1.6s ease-out infinite; }
+  .trace:not([data-phase="warmup"], [data-phase="measuring"]) .trace-head { display: none; }
+  .trace-held-line { position: absolute; left: var(--warmup-end); right: 0; top: var(--held-y); height: 2px; margin-top: -1px; background: var(--state-color); transform: scaleX(0); transform-origin: left; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+  .trace[data-phase="done"] .trace-held-line { transform: scaleX(1); }
+  .trace-held, .trace-burst { position: absolute; white-space: nowrap; font: 700 15px/1.2 var(--condensed); text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+  .trace-held { right: 0; top: var(--held-y); transform: translateY(calc(-100% - 4px)); color: var(--state-color); }
+  .trace-burst { left: var(--burst-x); top: var(--burst-y); transform: translate(5px, calc(-100% - 2px)); color: var(--ink-soft); }
+  .trace-axis { position: relative; display: flex; justify-content: space-between; padding-top: 4px; font-size: 12.5px; color: var(--ink-soft); }
+  .trace-axis-warmup, .trace-zone { position: absolute; transform: translateX(-50%); }
+  .trace-axis-warmup { left: var(--warmup-end); }
+  .trace-zone { left: calc(var(--warmup-end) / 2); font-weight: 600; }
+  .trace-zone.measured { left: calc((100% + var(--warmup-end)) / 2); color: var(--ink); }
+
   .map-strip { position: relative; margin-top: 32px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
   .map-strip svg { display: block; width: 100%; height: auto; aspect-ratio: 1132 / 360; }
   .map-strip.loading > * { visibility: hidden; }
@@ -259,6 +284,7 @@
     .test-button { grid-column: 1 / -1; width: 100%; }
     .metric { min-width: 0; }
     .tester-note { margin-left: 2px; }
+    .traces { grid-template-columns: minmax(0, 1fr); padding: 14px 14px 8px; }
     .map-strip { padding-bottom: 12px; }
     .map-note, .map-tools { position: static; }
     .map-note { margin: 6px 0 0; max-width: none; }
@@ -297,7 +323,8 @@
     .site-footer nav { gap: 32px; font-size: 16px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .map-flow, .map-pulse { animation: none; }
+    .map-flow, .map-pulse, .traces, .trace-head::after { animation: none; }
+    .trace-head, .trace-held-line { transition: none; }
   }
 </style>
 </head>
@@ -317,7 +344,8 @@
     <div class="metric" data-step="upload"><span>Upload</span><b id="metric-upload">–<small>Mbit/s</small></b></div>
     <div class="metric" data-step="sites"><span>Sites timed</span><b id="metric-sites">–</b></div>
   </div>
-  <p class="tester-note" id="tester-note">About 30 seconds and up to 45 MB of data, against Cloudflare in Addis Ababa. Results stay in your browser.</p>
+  <div class="traces" id="traces" hidden></div>
+  <p class="tester-note" id="tester-note">About 30 seconds, against Cloudflare in Addis Ababa. For <span id="limit-full-speed-seconds">16</span> of them your line runs at full speed, which is about 100 MB on a 50 Mbit/s line and more on a faster one. Results stay in your browser.</p>
 
   <div class="map-strip loading" id="map-strip">
     <svg id="route-map" viewBox="0 0 1132 360" role="img" aria-label="Map of the routes from Addis Ababa to each site"></svg>
@@ -352,11 +380,11 @@
     <h2>How this is measured</h2>
     <div class="method">
       <p><strong>Every 15 minutes</strong> each site gets one small request. Response time is the time to first byte: DNS lookup, connection, encryption handshake, and the wait for the first byte of the answer. Ten pings each go to 1.1.1.1 and 8.8.8.8.</p>
-      <p><strong>Every hour</strong> each site with a test file gets a download, stopped at 5 MB or 10 seconds, and Cloudflare in Addis Ababa gets a 2 MB upload. Speeds are in megabits per second.</p>
+      <p><strong>Every 3 hours</strong> each site with a test file gets an 8-second download. Cloudflare in Addis Ababa gets an 8-second download and an 8-second upload, each on four connections at once. The first 4 seconds are left out of every speed, because a connection takes time to reach full speed and a line can run above its plan for its first seconds. Speeds are in megabits per second.</p>
       <p><strong>The data center</strong> runs all of this once every 3 hours, so its results can be up to 3 hours old.</p>
       <p><strong>Fast</strong> means a response within <span id="limit-response-good"></span> and downloads of <span id="limit-speed-good"></span> or more. <strong>Very slow</strong> means a response over <span id="limit-response-poor"></span> or downloads under <span id="limit-speed-poor"></span>. <strong>Slow</strong> is in between, and <strong>down</strong> means no answer.</p>
       <p><strong>The limits</strong> come from <a href="https://web.dev/articles/ttfb">web.dev’s time to first byte guidance</a> for response times and <a href="https://support.google.com/youtube/answer/78358">YouTube’s recommended speeds</a> for 1080p and 480p video.</p>
-      <p><strong>Your test</strong> downloads and uploads through Cloudflare in Addis Ababa, the only server here that lets a browser measure speed. Sites abroad only allow timing a small request, so your results show their response times but no download speed.</p>
+      <p><strong>Your test</strong> downloads and uploads through Cloudflare in Addis Ababa, the only server here that lets a browser measure speed, with the same <span id="limit-transfer-seconds">8</span> seconds and <span id="limit-warmup-seconds">4</span>-second warm-up. Sites abroad only allow timing a small request, so your results show their response times but no download speed.</p>
     </div>
   </section>
 </main>
@@ -439,9 +467,14 @@ const BROWSER_URLS = {
   "vultr-bom": "https://bom-in-ping.vultr.com/robots.txt",
   "vultr-sgp": "https://sgp-ping.vultr.com/robots.txt",
 };
-const TEST_SECONDS = 8;
-const DOWNLOAD_MAX_BYTES = 30_000_000;
-const UPLOAD_MAX_BYTES = 14_000_000;
+const TRANSFER_SECONDS = 8;
+const WARMUP_SECONDS = 4;
+const LINE_SPEED_STREAMS = 4;
+const SAMPLE_MS = 100;
+const SPEED_WINDOW_SECONDS = 1;
+const BURST_RATIO = 1.25;
+const TRACE_TOP_SPEED_HEIGHT = 0.8;
+const DOWNLOAD_REQUEST_BYTES = 25_000_000;
 const UPLOAD_CHUNK_BYTES = 2_000_000;
 const SITE_TIMEOUT_MS = 15_000;
 
@@ -635,6 +668,9 @@ function fillLimits() {
   $("limit-response-poor").textContent = `${RESPONSE_POOR_MS / 1000} seconds`;
   $("limit-speed-good").textContent = `${SPEED_GOOD_MBPS} Mbit/s`;
   $("limit-speed-poor").textContent = `${SPEED_POOR_MBPS} Mbit/s`;
+  $("limit-full-speed-seconds").textContent = 2 * TRANSFER_SECONDS;
+  $("limit-transfer-seconds").textContent = TRANSFER_SECONDS;
+  $("limit-warmup-seconds").textContent = WARMUP_SECONDS;
 }
 
 function renderAxis() {
@@ -874,23 +910,24 @@ function renderCompare(probes, targets) {
     const ping = pingTo(full ?? probe.latest, "1.1.1.1");
     const loss = ping?.sent ? Math.round((1 - ping.received / ping.sent) * 100) : null;
     const outside = full ? median(outsideIds.map((id) => full.checks[id]?.download_mbps)) : null;
-    const local = full?.checks.cloudflare?.download_mbps ?? null;
+    const cloudflare = full?.checks.cloudflare;
+    const local = cloudflare?.download_mbps ?? null;
     const measured = full ? `, measured ${clockTime(full.started_at)}` : "";
     return `<tr>
       <td>${escapeHtml(probe.label)}<span class="sub">${escapeHtml(planText(probe))}${measured}</span></td>
       <td data-label="Ping to Cloudflare in Addis Ababa"><b>${ping?.avg_ms != null ? `${Math.round(ping.avg_ms)} ms` : "No reply"}</b>${loss ? `<span class="sub">${loss}% lost</span>` : ""}</td>
-      <td data-label="Download from Cloudflare in Addis Ababa, Mbit/s"><b>${formatMbps(local)}</b>${shareOfPlan(local, probe.plan_mbps)}</td>
+      <td data-label="Download from Cloudflare in Addis Ababa, Mbit/s"><b>${formatMbps(local)}</b>${shareOfPlan(local, probe.plan_mbps)}${burstNote(local, cloudflare?.download_burst_mbps)}</td>
       <td data-label="Download from sites abroad, Mbit/s"><b>${formatMbps(outside)}</b>${shareOfPlan(outside, probe.plan_mbps)}</td>
-      <td data-label="Upload, Mbit/s"><b>${formatMbps(full?.upload_mbps ?? null)}</b></td>
+      <td data-label="Upload, Mbit/s"><b>${formatMbps(full?.upload_mbps ?? null)}</b>${burstNote(full?.upload_mbps, full?.upload_burst_mbps)}</td>
     </tr>`;
   });
   if (browserResult) {
     rows.push(`<tr>
       <td>You<span class="sub">this browser, ${clockTime(browserResult.finished_at)}</span></td>
       <td data-label="Ping to Cloudflare in Addis Ababa"><b>${browserResult.ping_ms != null ? `${Math.round(browserResult.ping_ms)} ms` : "–"}</b></td>
-      <td data-label="Download from Cloudflare in Addis Ababa, Mbit/s"><b>${formatMbps(browserResult.download_mbps)}</b></td>
+      <td data-label="Download from Cloudflare in Addis Ababa, Mbit/s"><b>${formatMbps(browserResult.download_mbps)}</b>${burstNote(browserResult.download_mbps, browserResult.download_burst_mbps)}</td>
       <td data-label="Download from sites abroad, Mbit/s"><b>–</b><span class="sub">not testable in a browser</span></td>
-      <td data-label="Upload, Mbit/s"><b>${formatMbps(browserResult.upload_mbps)}</b></td>
+      <td data-label="Upload, Mbit/s"><b>${formatMbps(browserResult.upload_mbps)}</b>${burstNote(browserResult.upload_mbps, browserResult.upload_burst_mbps)}</td>
     </tr>`);
   }
   $("compare").innerHTML = `<thead><tr><th>Connection</th><th>Ping to Cloudflare in Addis Ababa</th><th>Download from Cloudflare in Addis Ababa, Mbit/s</th><th>Download from sites abroad, Mbit/s</th><th>Upload, Mbit/s</th></tr></thead><tbody>${rows.join("")}</tbody>`;
@@ -939,8 +976,17 @@ function renderVantage(probes) {
 const testProgress = { step: null, bytes: 0, samples: 0 };
 
 const METRIC_UNITS = { ping: "ms", download: "Mbit/s", upload: "Mbit/s", sites: "" };
+const STEP_NOTES = {
+  ping: "Step 1 of 4. Timing the round trip to Cloudflare in Addis Ababa.",
+  download: `Step 2 of 4. Downloading at full speed for ${TRANSFER_SECONDS} seconds. Your speed is measured after a ${WARMUP_SECONDS}-second warm-up.`,
+  upload: `Step 3 of 4. Uploading at full speed for ${TRANSFER_SECONDS} seconds. Your speed is measured after a ${WARMUP_SECONDS}-second warm-up.`,
+  sites: "Step 4 of 4. Timing one small request to each site.",
+};
+const TRACED_STEPS = { download: "Download", upload: "Upload" };
+const TRACE_STATUS = { waiting: "Waiting", warmup: "Warming up", measuring: "Measuring", unfinished: "Not finished" };
 
 function setPhase(step, value) {
+  if (step !== testProgress.step && STEP_NOTES[step]) $("tester-note").textContent = STEP_NOTES[step];
   testProgress.step = step;
   for (const metric of document.querySelectorAll(".metric")) metric.dataset.active = String(metric.dataset.step === step);
   if (!(step in METRIC_UNITS)) return;
@@ -948,12 +994,104 @@ function setPhase(step, value) {
   $(`metric-${step}`).innerHTML = `${escapeHtml(value)}${unit ? `<small>${unit}</small>` : ""}`;
 }
 
-function failureMessage() {
+function httpStatusError(status) { return Object.assign(new Error(`HTTP ${status}`), { status }); }
+
+function failureMessage(error) {
+  if (error.status) return `Cloudflare refused the ${testProgress.step} with HTTP ${error.status}, so there is no result for it. Try again in a few minutes.`;
   const blocked = "Your browser blocked the connection to speed.cloudflare.com before any data moved. Privacy extensions, strict tracking protection and some office networks do this. Allow speed.cloudflare.com, or try a private window with extensions turned off.";
   if (testProgress.step === "ping" && testProgress.samples === 0) return blocked;
   if ((testProgress.step === "download" || testProgress.step === "upload") && testProgress.bytes === 0) return blocked;
   const moved = testProgress.bytes > 0 ? `, after ${(testProgress.bytes / 1e6).toFixed(1)} MB` : "";
   return `The connection dropped during the ${testProgress.step} step${moved}. Start the test again. If the same step keeps failing, the line itself is cutting out.`;
+}
+
+function megabitsPerSecond(bytes, seconds) { return bytes * 8 / seconds / 1e6; }
+
+function trailingMbps(samples, index) {
+  const to = samples[index];
+  let from = index;
+  while (from > 0 && to.seconds - samples[from].seconds < SPEED_WINDOW_SECONDS) from -= 1;
+  return to.seconds > samples[from].seconds ? megabitsPerSecond(to.bytes - samples[from].bytes, to.seconds - samples[from].seconds) : 0;
+}
+
+function steadyStartSeconds(samples) { return Math.min(WARMUP_SECONDS, samples.at(-1).seconds / 2); }
+
+function steadyMbps(samples) {
+  const end = samples.at(-1);
+  const steadyStart = steadyStartSeconds(samples);
+  const start = samples.find((sample) => sample.seconds >= steadyStart);
+  const from = start.seconds < end.seconds ? start : samples[0];
+  return megabitsPerSecond(end.bytes - from.bytes, end.seconds - from.seconds);
+}
+
+function burstOf(samples) {
+  const steadyStart = steadyStartSeconds(samples);
+  const windows = samples
+    .map((sample, index) => ({ seconds: sample.seconds, mbps: trailingMbps(samples, index) }))
+    .filter((window) => window.seconds >= SPEED_WINDOW_SECONDS && window.seconds <= steadyStart);
+  const fastest = windows.reduce((best, window) => (best && best.mbps >= window.mbps ? best : window), null);
+  return fastest && fastest.mbps >= steadyMbps(samples) * BURST_RATIO ? fastest : null;
+}
+
+function burstNote(mbps, burstMbps) {
+  if (mbps == null || burstMbps == null || burstMbps < mbps * BURST_RATIO) return "";
+  return `<span class="sub">bursts to ${formatMbps(burstMbps)} at first</span>`;
+}
+
+function traceHtml([step, label]) {
+  return `<figure class="trace" id="trace-${step}" data-phase="waiting" style="--warmup-end:${WARMUP_SECONDS / TRANSFER_SECONDS * 100}%">
+    <figcaption><b>${label}</b><span class="trace-status">${TRACE_STATUS.waiting}</span></figcaption>
+    <div class="trace-plot">
+      <i class="trace-warmup"></i>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="trace-area"/><path class="trace-line"/></svg>
+      <i class="trace-held-line"></i><i class="trace-head"></i><span class="trace-burst"></span><span class="trace-held"></span>
+    </div>
+    <div class="trace-axis"><span>0 s</span><span class="trace-zone">Warm-up</span><span class="trace-axis-warmup">${WARMUP_SECONDS} s</span><span class="trace-zone measured">Measured</span><span>${TRANSFER_SECONDS} s</span></div>
+  </figure>`;
+}
+
+function resetTraces() {
+  $("traces").innerHTML = Object.entries(TRACED_STEPS).map(traceHtml).join("");
+  $("traces").hidden = false;
+}
+
+function setTracePhase(trace, phase, status = TRACE_STATUS[phase]) {
+  trace.dataset.phase = phase;
+  trace.querySelector(".trace-status").textContent = status;
+}
+
+function drawTrace(step, samples, outcome = null) {
+  const trace = $(`trace-${step}`);
+  const speeds = samples.map((sample, index) => trailingMbps(samples, index));
+  const ceiling = Math.max(...speeds, 0.001) / TRACE_TOP_SPEED_HEIGHT;
+  const x = (seconds) => Math.min(100, seconds / TRANSFER_SECONDS * 100);
+  const y = (mbps) => 100 - mbps / ceiling * 100;
+  const end = samples.at(-1);
+  const line = samples.map((sample, index) => `${index ? "L" : "M"}${x(sample.seconds).toFixed(2)} ${y(speeds[index]).toFixed(2)}`).join("");
+  trace.querySelector(".trace-line").setAttribute("d", line);
+  trace.querySelector(".trace-area").setAttribute("d", `${line}L${x(end.seconds).toFixed(2)} 100L0 100Z`);
+  trace.style.setProperty("--head-x", `${x(end.seconds)}%`);
+  trace.style.setProperty("--head-y", `${y(speeds.at(-1))}%`);
+  if (!outcome) {
+    setTracePhase(trace, end.seconds < WARMUP_SECONDS ? "warmup" : "measuring");
+    return;
+  }
+  const { burst } = outcome;
+  trace.dataset.state = speedState(outcome.mbps);
+  trace.style.setProperty("--held-y", `${y(outcome.mbps)}%`);
+  trace.querySelector(".trace-held").textContent = formatMbps(outcome.mbps);
+  if (burst) {
+    trace.style.setProperty("--burst-x", `${x(burst.seconds)}%`);
+    trace.style.setProperty("--burst-y", `${y(burst.mbps)}%`);
+    trace.querySelector(".trace-burst").textContent = formatMbps(burst.mbps);
+  }
+  setTracePhase(trace, "done", burst
+    ? `Burst to ${formatMbps(burst.mbps)} Mbit/s, then held ${formatMbps(outcome.mbps)}.`
+    : `Held ${formatMbps(outcome.mbps)} Mbit/s.`);
+}
+
+function markUnfinishedTraces() {
+  for (const trace of document.querySelectorAll(".trace:not([data-phase='done'])")) setTracePhase(trace, "unfinished");
 }
 
 async function measurePing() {
@@ -973,88 +1111,78 @@ async function measurePing() {
   return { ping_ms: median(samples), network };
 }
 
-async function measureDownload() {
+async function measureTransfer(step, moveBytes) {
   const started = performance.now();
-  const deadline = started + TEST_SECONDS * 1000;
-  let received = 0;
+  const transfer = { bytes: 0, running: true, cancels: new Set() };
+  const stop = () => {
+    transfer.running = false;
+    transfer.cancels.forEach((cancel) => cancel());
+  };
+  const samples = [{ seconds: 0, bytes: 0 }];
   testProgress.bytes = 0;
-  let warmupBytes = null;
-  let warmupAt = null;
-  const controllers = new Set();
-  const stream = async () => {
-    while (performance.now() < deadline && received < DOWNLOAD_MAX_BYTES) {
-      const controller = new AbortController();
-      controllers.add(controller);
-      try {
-        const response = await fetch(cacheBust(`${CLOUDFLARE}/__down?bytes=10000000`), { cache: "no-store", signal: controller.signal });
-        const reader = response.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          received += value.byteLength;
-          testProgress.bytes = received;
-          if (performance.now() >= deadline || received >= DOWNLOAD_MAX_BYTES) { controller.abort(); break; }
-        }
-      } catch (error) {
-        if (error.name !== "AbortError") throw error;
-      } finally {
-        controllers.delete(controller);
-      }
-    }
+  const sample = () => {
+    samples.push({ seconds: (performance.now() - started) / 1000, bytes: transfer.bytes });
+    testProgress.bytes = transfer.bytes;
   };
   const ticker = setInterval(() => {
-    const now = performance.now();
-    if (warmupAt == null && now - started > 1000) { warmupAt = now; warmupBytes = received; }
-    const mbps = warmupAt != null && now > warmupAt + 200 ? (received - warmupBytes) * 8 / ((now - warmupAt) / 1000) / 1e6 : received * 8 / ((now - started) / 1000) / 1e6;
-    setPhase("download", formatMbps(mbps));
-    if (now >= deadline) controllers.forEach((controller) => controller.abort());
-  }, 150);
+    sample();
+    setPhase(step, formatMbps(trailingMbps(samples, samples.length - 1)));
+    drawTrace(step, samples);
+    if (performance.now() - started >= TRANSFER_SECONDS * 1000) stop();
+  }, SAMPLE_MS);
   try {
-    await Promise.all([stream(), stream(), stream()]);
+    await Promise.all(Array.from({ length: LINE_SPEED_STREAMS }, () => moveBytes(transfer)));
   } finally {
     clearInterval(ticker);
-    controllers.forEach((controller) => controller.abort());
+    stop();
   }
-  const finished = performance.now();
-  if (warmupAt != null && finished - warmupAt > 500) return (received - warmupBytes) * 8 / ((finished - warmupAt) / 1000) / 1e6;
-  return received * 8 / ((finished - started) / 1000) / 1e6;
+  sample();
+  const outcome = { mbps: steadyMbps(samples), burst: burstOf(samples) };
+  setPhase(step, formatMbps(outcome.mbps));
+  drawTrace(step, samples, outcome);
+  return outcome;
 }
 
-async function measureUpload() {
-  const started = performance.now();
-  const deadline = started + TEST_SECONDS * 1000;
+async function downloadUntilStopped(transfer) {
+  while (transfer.running) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    transfer.cancels.add(cancel);
+    try {
+      const response = await fetch(cacheBust(`${CLOUDFLARE}/__down?bytes=${DOWNLOAD_REQUEST_BYTES}`), { cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw httpStatusError(response.status);
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        transfer.bytes += value.byteLength;
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") throw error;
+    } finally {
+      transfer.cancels.delete(cancel);
+    }
+  }
+}
+
+async function uploadUntilStopped(transfer) {
   const bytes = new Uint8Array(UPLOAD_CHUNK_BYTES);
   for (let offset = 0; offset < bytes.length; offset += 65536) crypto.getRandomValues(bytes.subarray(offset, offset + 65536));
   const chunk = new Blob([bytes]);
-  let sent = 0;
-  testProgress.bytes = 0;
-  const requests = new Set();
   const uploadOnce = () => new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    requests.add(request);
+    const cancel = () => request.abort();
+    const settle = (finish) => () => { transfer.cancels.delete(cancel); finish(); };
     let reported = 0;
-    request.upload.onprogress = (event) => { sent += event.loaded - reported; reported = event.loaded; testProgress.bytes = sent; };
-    request.onload = () => { requests.delete(request); resolve(); };
-    request.onerror = () => { requests.delete(request); reject(new Error("upload failed")); };
-    request.onabort = () => { requests.delete(request); resolve(); };
+    transfer.cancels.add(cancel);
+    request.upload.onprogress = (event) => { transfer.bytes += event.loaded - reported; reported = event.loaded; };
+    request.onload = settle(() => (request.status >= 200 && request.status < 300 ? resolve() : reject(httpStatusError(request.status))));
+    request.onabort = settle(resolve);
+    request.onerror = settle(() => reject(new Error("upload failed")));
     request.open("POST", `${CLOUDFLARE}/__up`);
     request.send(chunk);
   });
-  const stream = async () => {
-    while (performance.now() < deadline && sent < UPLOAD_MAX_BYTES) await uploadOnce();
-  };
-  const ticker = setInterval(() => {
-    const now = performance.now();
-    setPhase("upload", formatMbps(sent * 8 / ((now - started) / 1000) / 1e6));
-    if (now >= deadline) requests.forEach((request) => request.abort());
-  }, 150);
-  try {
-    await Promise.all([stream(), stream()]);
-  } finally {
-    clearInterval(ticker);
-    requests.forEach((request) => request.abort());
-  }
-  return sent * 8 / ((performance.now() - started) / 1000) / 1e6;
+  while (transfer.running) await uploadOnce();
 }
 
 async function timeSite(url) {
@@ -1104,17 +1232,23 @@ function testerNote() {
 async function runBrowserTest() {
   $("test-button").disabled = true;
   $("test-button").textContent = "Testing…";
-  $("tester-note").textContent = "Testing. Keep this tab open for about 30 seconds.";
-  Object.assign(testProgress, { step: "ping", bytes: 0, samples: 0 });
+  Object.assign(testProgress, { step: null, bytes: 0, samples: 0 });
+  resetTraces();
+  setPhase("ping", "–");
   performance.clearResourceTimings();
   performance.setResourceTimingBufferSize(500);
   try {
     const { ping_ms, network } = await measurePing();
-    const download_mbps = await measureDownload();
+    setPhase("download", "–");
+    const download = await measureTransfer("download", downloadUntilStopped);
     setPhase("upload", "–");
-    const upload_mbps = await measureUpload();
+    const upload = await measureTransfer("upload", uploadUntilStopped);
     const sites = latestData?.probes.length ? await measureSites(latestData.targets) : {};
-    browserResult = { ping_ms, download_mbps, upload_mbps, sites, network, finished_at: new Date().toISOString() };
+    browserResult = {
+      ping_ms, sites, network, finished_at: new Date().toISOString(),
+      download_mbps: download.mbps, download_burst_mbps: download.burst?.mbps ?? null,
+      upload_mbps: upload.mbps, upload_burst_mbps: upload.burst?.mbps ?? null,
+    };
     setPhase("done", "");
     render();
     if (currentView) {
@@ -1124,8 +1258,11 @@ async function runBrowserTest() {
     }
     $("tester-note").textContent = testerNote();
   } catch (error) {
+    const message = failureMessage(error);
+    if (testProgress.step in METRIC_UNITS) setPhase(testProgress.step, "–");
     setPhase("done", "");
-    $("tester-note").textContent = failureMessage();
+    markUnfinishedTraces();
+    $("tester-note").textContent = message;
     console.error("tele-status browser test failed", error);
   } finally {
     $("test-button").disabled = false;
