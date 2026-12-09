@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 import zipfile
@@ -13,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tele_status import __main__ as cli, config, remote, spool  # noqa: E402
+from tele_status import __main__ as cli, config, measure, remote, spool  # noqa: E402
 from tele_status.aletcloud import AletCloud  # noqa: E402
 from tele_status.config import AletCloudConfig, ConfigError, ProbeIdentity  # noqa: E402
 from tele_status.limits import PAGE_MAX_BYTES  # noqa: E402
@@ -331,6 +332,106 @@ class ValidationTest(unittest.TestCase):
     def test_missing_remote_settings_are_named(self):
         with self.assertRaisesRegex(ConfigError, "REMOTE_SSH"):
             config.RemoteConfig.from_settings({})
+
+
+def samples_at_speeds(*mbps_each_second):
+    """Samples of a transfer that ran at each of these speeds for one second, in order."""
+    samples = [measure.Sample(0.0, 0)]
+    for second, mbps in enumerate(mbps_each_second):
+        for tenth in range(1, 11):
+            samples.append(measure.Sample(second + tenth / 10, samples[-1].bytes + int(mbps * 1_000_000 / 8 / 10)))
+    return samples
+
+
+def answer(status=200, chunks=()):
+    response = mock.Mock(status=status)
+    response.read1.side_effect = [*chunks, b""]
+    return response
+
+
+class SpeedTest(unittest.TestCase):
+    def test_a_burst_at_the_start_is_left_out_of_the_speed(self):
+        samples = samples_at_speeds(85, 95, 72, 50, 48, 48, 48, 48)
+        self.assertAlmostEqual(measure.steady_mbps(samples), 48, places=1)
+        self.assertAlmostEqual(measure.burst_mbps(samples), 95, places=1)
+
+    def test_a_transfer_that_ended_early_is_rated_on_its_second_half(self):
+        self.assertAlmostEqual(measure.steady_mbps(samples_at_speeds(4, 40)), 40, places=1)
+
+    def test_the_burst_is_taken_from_the_warm_up_only(self):
+        self.assertAlmostEqual(measure.burst_mbps(samples_at_speeds(10, 10, 10, 10, 60, 60, 60, 60)), 10, places=1)
+
+    def test_a_transfer_too_short_to_hold_a_burst_window_has_no_burst(self):
+        self.assertIsNone(measure.burst_mbps([measure.Sample(0.0, 0), measure.Sample(0.5, 1_250_000)]))
+
+    def test_a_transfer_that_moved_nothing_has_no_speed(self):
+        stalled = [measure.Sample(0.0, 0), measure.Sample(8.0, 0)]
+        self.assertIsNone(measure.steady_mbps(stalled))
+        self.assertIsNone(measure.burst_mbps(stalled))
+
+
+class TransferTest(unittest.TestCase):
+    def setUp(self):
+        self.connection = mock.Mock()
+        opened = measure.TimedConnection(self.connection, "/", measure.Timings(), 0.0)
+        self.open_https = mock.patch.object(measure, "open_https", return_value=opened).start()
+        mock.patch.object(measure, "TRANSFER_SECONDS", 0.3).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_the_bytes_of_every_stream_are_counted_together(self):
+        transfer = measure.measure_transfer(lambda opened, progress: progress.add(1000), "https://example.com/", 4)
+        self.assertEqual(transfer.bytes, 4000)
+        self.assertIsNone(transfer.error)
+
+    def test_a_refused_transfer_gives_the_reason_without_waiting_out_the_clock(self):
+        self.open_https.side_effect = ConnectionRefusedError()
+        mock.patch.object(measure, "TRANSFER_SECONDS", 60).start()
+        transfer = measure.measure_transfer(mock.Mock(), "https://example.com/", 4)
+        self.assertEqual((transfer.bytes, transfer.mbps, transfer.error), (0, None, "connection refused"))
+
+    def test_streams_still_moving_bytes_are_stopped_when_time_is_up(self):
+        def move_until_stopped(opened, progress):
+            while not progress.stopped.wait(0.01):
+                progress.add(1000)
+
+        started = time.monotonic()
+        transfer = measure.measure_transfer(move_until_stopped, "https://example.com/", 2)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertGreater(transfer.mbps, 0)
+        self.assertIsNone(transfer.error)
+
+    def test_a_stream_that_breaks_mid_transfer_keeps_its_bytes_and_names_the_error(self):
+        def move_then_break(opened, progress):
+            progress.add(1000)
+            raise ConnectionResetError()
+
+        transfer = measure.measure_transfer(move_then_break, "https://example.com/", 1)
+        self.assertEqual((transfer.bytes, transfer.error), (1000, "connection reset"))
+
+    def test_a_file_that_ends_before_time_is_up_is_requested_again(self):
+        first_body, second_body = [b"x" * 1000, b"x" * 500], [b"x" * 1000]
+        self.connection.getresponse.side_effect = [answer(chunks=first_body), answer(chunks=second_body), answer(status=503)]
+        transfer = measure.measure_transfer(measure.download_repeatedly, "https://example.com/", 1)
+        self.assertEqual(self.connection.request.call_count, 3)
+        self.assertEqual((transfer.bytes, transfer.error), (2500, "HTTP 503"))
+
+    def test_a_refused_download_is_reported_by_its_status(self):
+        self.connection.getresponse.return_value = answer(status=403)
+        transfer = measure.measure_transfer(measure.download_repeatedly, "https://example.com/", 1)
+        self.assertEqual((transfer.bytes, transfer.mbps, transfer.error), (0, None, "HTTP 403"))
+
+    def test_a_download_that_answers_with_no_bytes_is_not_requested_again(self):
+        self.connection.getresponse.return_value = answer()
+        transfer = measure.measure_transfer(measure.download_repeatedly, "https://example.com/", 1)
+        self.assertEqual(self.connection.request.call_count, 1)
+        self.assertEqual(transfer.error, "empty answer")
+
+    def test_an_upload_sends_whole_requests_until_one_is_refused(self):
+        mock.patch.multiple(measure, UPLOAD_REQUEST_BYTES=3000, UPLOAD_BLOCK_BYTES=1000).start()
+        self.connection.getresponse.side_effect = [answer(), answer(status=503)]
+        transfer = measure.measure_transfer(measure.upload_repeatedly, "https://example.com/", 1)
+        self.assertEqual(self.connection.send.call_count, 6)
+        self.assertEqual((transfer.bytes, transfer.error), (6000, "HTTP 503"))
 
 
 class ZipappTest(unittest.TestCase):

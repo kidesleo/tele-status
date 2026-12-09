@@ -1,8 +1,9 @@
 [Unit]
-Description=tele-status light run at a quarter, half and three quarters past each hour
+Description=tele-status light run every 15 minutes, except when the full run goes
 
 [Timer]
 OnCalendar=*:15,30,45
+OnCalendar=1,2,4,5,7,8,10,11,13,14,16,17,19,20,22,23:00
 AccuracySec=30s
 
 [Install]

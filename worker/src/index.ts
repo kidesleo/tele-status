@@ -13,6 +13,7 @@ type RunKind = (typeof RUN_KINDS)[number];
 
 interface IncomingTransfer {
   mbps?: unknown;
+  burst_mbps?: unknown;
   bytes?: unknown;
   error?: unknown;
 }
@@ -81,6 +82,7 @@ interface RunRow {
   colo: string | null;
   ping_json: string;
   upload_mbps: number | null;
+  upload_burst_mbps: number | null;
 }
 
 interface RankedRunRow extends RunRow {
@@ -101,6 +103,7 @@ interface CheckRow {
   total_ms: number | null;
   error: string | null;
   download_mbps: number | null;
+  download_burst_mbps: number | null;
   download_error: string | null;
 }
 
@@ -129,6 +132,7 @@ interface ShapedRun {
   duration_s: number | null;
   ping: Ping[];
   upload_mbps: number | null;
+  upload_burst_mbps: number | null;
   checks: Record<string, Omit<CheckRow, "run_id" | "target" | "ok"> & { ok: boolean }>;
 }
 
@@ -261,8 +265,9 @@ async function ingestRun(request: Request, env: Env): Promise<Response> {
   const statements: D1PreparedStatement[] = [
     env.DB.prepare(
       `INSERT INTO runs (run_uuid, probe, probe_label, probe_short_label, plan_mbps, plan_kind, interval_minutes, kind,
-                         started_at, received_at, duration_s, colo, country, ping_json, upload_mbps, upload_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         started_at, received_at, duration_s, colo, country, ping_json, upload_mbps, upload_burst_mbps,
+                         upload_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run_uuid) DO NOTHING`,
     ).bind(
       run.run_id,
@@ -280,6 +285,7 @@ async function ingestRun(request: Request, env: Env): Promise<Response> {
       textOrNull(run.network?.country, 4),
       JSON.stringify(pingsOf(run.ping)),
       numberOrNull(run.upload?.mbps),
+      numberOrNull(run.upload?.burst_mbps),
       textOrNull(run.upload?.error),
     ),
   ];
@@ -308,8 +314,8 @@ async function ingestRun(request: Request, env: Env): Promise<Response> {
     statements.push(
       env.DB.prepare(
         `INSERT INTO checks (run_id, target, ok, status, dns_ms, connect_ms, tls_ms, ttfb_ms, response_ms, total_ms,
-                             error, download_mbps, download_bytes, download_error)
-         SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM runs WHERE run_uuid = ?
+                             error, download_mbps, download_burst_mbps, download_bytes, download_error)
+         SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM runs WHERE run_uuid = ?
          ON CONFLICT (run_id, target) DO NOTHING`,
       ).bind(
         check.target,
@@ -323,6 +329,7 @@ async function ingestRun(request: Request, env: Env): Promise<Response> {
         numberOrNull(check.total_ms),
         textOrNull(check.error),
         numberOrNull(check.download?.mbps),
+        numberOrNull(check.download?.burst_mbps),
         numberOrNull(check.download?.bytes),
         textOrNull(check.download?.error),
         run.run_id,
@@ -349,6 +356,7 @@ function shapeRun(row: RunRow, checkRows: CheckRow[]): ShapedRun {
     duration_s: row.duration_s,
     ping: JSON.parse(row.ping_json) as Ping[],
     upload_mbps: row.upload_mbps,
+    upload_burst_mbps: row.upload_burst_mbps,
     checks,
   };
 }
@@ -428,34 +436,41 @@ async function history(url: URL, env: Env): Promise<Response> {
   const since = isoSecondsAgo(hours * 3600);
   const [runs, checks] = await env.DB.batch<unknown>([
     env.DB.prepare(
-      "SELECT id, started_at, kind, ping_json, upload_mbps FROM runs WHERE probe = ? AND started_at > ? ORDER BY started_at",
+      `SELECT id, started_at, kind, ping_json, upload_mbps, upload_burst_mbps FROM runs
+       WHERE probe = ? AND started_at > ? ORDER BY started_at`,
     ).bind(probe, since),
     env.DB.prepare(
-      `SELECT checks.run_id, checks.target, checks.ok, checks.response_ms, checks.download_mbps
+      `SELECT checks.run_id, checks.target, checks.ok, checks.response_ms, checks.download_mbps,
+              checks.download_burst_mbps
        FROM checks JOIN runs ON runs.id = checks.run_id
        WHERE runs.probe = ? AND runs.started_at > ?`,
     ).bind(probe, since),
   ]);
-  type HistoryCheck = Pick<CheckRow, "run_id" | "target" | "ok" | "response_ms" | "download_mbps">;
+  type HistoryRun = Pick<RunRow, "id" | "started_at" | "kind" | "ping_json" | "upload_mbps" | "upload_burst_mbps">;
+  type HistoryCheck = Pick<CheckRow, "run_id" | "target" | "ok" | "response_ms" | "download_mbps" | "download_burst_mbps">;
   const checksByRun = Map.groupBy((checks?.results ?? []) as HistoryCheck[], (check) => check.run_id);
   return json(
     {
       probe,
       hours,
-      runs: ((runs?.results ?? []) as Pick<RunRow, "id" | "started_at" | "kind" | "ping_json" | "upload_mbps">[]).map(
-        (run) => ({
-          started_at: run.started_at,
-          kind: run.kind,
-          ping: JSON.parse(run.ping_json) as Ping[],
-          upload_mbps: run.upload_mbps,
-          checks: Object.fromEntries(
-            (checksByRun.get(run.id) ?? []).map((check) => [
-              check.target,
-              { ok: check.ok === 1, response_ms: check.response_ms, download_mbps: check.download_mbps },
-            ]),
-          ),
-        }),
-      ),
+      runs: ((runs?.results ?? []) as HistoryRun[]).map((run) => ({
+        started_at: run.started_at,
+        kind: run.kind,
+        ping: JSON.parse(run.ping_json) as Ping[],
+        upload_mbps: run.upload_mbps,
+        upload_burst_mbps: run.upload_burst_mbps,
+        checks: Object.fromEntries(
+          (checksByRun.get(run.id) ?? []).map((check) => [
+            check.target,
+            {
+              ok: check.ok === 1,
+              response_ms: check.response_ms,
+              download_mbps: check.download_mbps,
+              download_burst_mbps: check.download_burst_mbps,
+            },
+          ]),
+        ),
+      })),
     },
     200,
     { "Cache-Control": "public, max-age=60" },

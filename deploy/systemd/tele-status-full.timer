@@ -1,8 +1,8 @@
 [Unit]
-Description=tele-status full run on the hour
+Description=tele-status full run every 3 hours
 
 [Timer]
-OnCalendar=*:00
+OnCalendar=00/3:00
 AccuracySec=30s
 
 [Install]
