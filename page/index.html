@@ -296,7 +296,7 @@
 <div class="tip" id="tip" role="tooltip" hidden></div>
 
 <script type="module">
-const PRODUCTION_API = "https://tele-status-api.kidus.workers.dev";
+const PRODUCTION_API = "https://tele-status-api.kidus-dev.workers.dev";
 const API = new URLSearchParams(location.search).get("api")
   ?? (["localhost", "127.0.0.1"].includes(location.hostname) ? "http://localhost:8787" : PRODUCTION_API);
 const REFRESH_MS = 60_000;
