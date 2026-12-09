@@ -2,7 +2,7 @@
 
 [![AI:W WRITE](https://img.shields.io/badge/AI-WRITE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://0rwx.com)
 
-Live internet speeds from Addis Ababa, measured from a home line and a data center and shown at [tele-status.kidus.dev](https://tele-status.kidus.dev).
+Live internet speeds from Addis Ababa, measured from a broadband line and a data center and shown at [tele-status.kidus.dev](https://tele-status.kidus.dev).
 
 ## Quick start
 
@@ -54,8 +54,8 @@ Settings live in `~/.config/tele-status/env`. Environment variables with the sam
 | --- | --- | --- |
 | `TELE_STATUS_API`, `TELE_STATUS_TOKEN` | none | Where runs are sent and the token for it. Needed unless you pass `--no-post`. |
 | `TELE_STATUS_PROBE` | hostname | Id of this machine: lowercase letters, digits and dashes. |
-| `TELE_STATUS_PROBE_LABEL` | the id | Name shown on the page, such as `Home broadband`. |
-| `TELE_STATUS_PROBE_SHORT_LABEL` | the label | Column name on the page, such as `Home`. |
+| `TELE_STATUS_PROBE_LABEL` | the id | Name shown on the page, such as `Broadband`. |
+| `TELE_STATUS_PROBE_SHORT_LABEL` | the label | Column name on the page, such as `Broadband`. |
 | `TELE_STATUS_PLAN_MBPS` | none | Advertised download speed of this connection. |
 | `TELE_STATUS_PLAN_KIND` | `plan` | `plan` or `cap`: whether that speed is a plan or a hard limit. |
 | `TELE_STATUS_INTERVAL_MINUTES` | `15` | How often this machine runs, so the page knows when it is late. |

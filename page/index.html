@@ -211,6 +211,7 @@
   .strip i:hover, .strip i.pinned { outline: 2px solid var(--ink); position: relative; z-index: 1; }
   .strip-axis { grid-column: 2; display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-soft); }
   .strip-empty { grid-column: 1 / -1; color: var(--ink-soft); }
+  .strips.loading { opacity: .35; pointer-events: none; }
   .tip b { font-weight: 600; }
   .tip { position: fixed; z-index: 10; pointer-events: none; padding: 7px 10px; border-radius: 8px; background: var(--ink); color: var(--ground); font-size: 13px; line-height: 1.4; max-width: 280px; transform: translate(-50%, calc(-100% - 10px)); }
 
@@ -312,7 +313,7 @@
 
   <div class="map-strip loading" id="map-strip">
     <svg id="route-map" viewBox="0 0 1132 360" role="img" aria-label="Map of the routes from Addis Ababa to each site"></svg>
-    <p class="map-note">Every route out of Addis Ababa. Faster dots mean a faster answer.</p>
+    <p class="map-note">Every route from Addis Ababa. Sites inside Ethiopia sit just to its left. Faster dots mean a faster answer.</p>
     <div class="map-tools"><div class="switch" id="map-switch" role="group" aria-label="Color the routes by"></div></div>
   </div>
 
@@ -325,7 +326,7 @@
     <div class="section-head">
       <div>
         <h2>The last 24 hours</h2>
-        <p class="lede">One bar per 15 minutes, oldest on the left.</p>
+        <p class="lede" id="strips-lede">Oldest on the left.</p>
       </div>
       <div class="vantage" role="group" aria-label="Connection" id="vantage"></div>
     </div>
@@ -334,7 +335,7 @@
 
   <section class="after">
     <h2>Side by side</h2>
-    <p class="lede">The home line and the data center both run on Ethio Telecom in Addis Ababa. When the data center is slow too, the slowdown is not limited to one home line.</p>
+    <p class="lede">The broadband line and the data center both run on Ethio Telecom in Addis Ababa. When the data center is slow too, the slowdown is not limited to one line.</p>
     <div class="compare-wrap"><table class="compare" id="compare"></table></div>
     <p class="compare-note" id="compare-note"></p>
   </section>
@@ -368,8 +369,7 @@ const API = new URLSearchParams(location.search).get("api")
   ?? (["localhost", "127.0.0.1"].includes(location.hostname) ? "http://localhost:8787" : PRODUCTION_API);
 const REFRESH_MS = 60_000;
 const SAVED_PROBE_KEY = "tele-status-probe";
-const HISTORY_SLOTS = 96;
-const SLOT_MS = 15 * 60_000;
+const HISTORY_HOURS = 24;
 const DEFAULT_INTERVAL_MINUTES = 15;
 const STALE_GRACE_MINUTES = 30;
 const SPEED_MAX_AGE_MINUTES = 200;
@@ -399,6 +399,8 @@ const MAP_WIDTH = 1132;
 const MAP_HEIGHT = 360;
 const MAP_EXTENT = [[-126, -32], [108, -32], [-126, 66], [108, 66]];
 const MAP_CLUSTERED_SCOPE = "europe";
+const MAP_LOCAL_DISTANCE = 34;
+const MAP_LOCAL_SPACING = 20;
 const MAP_FLOW_SECONDS = { good: 1.4, fair: 3.5, poor: 9 };
 const STATE_RANK = { unknown: 0, good: 1, fair: 2, poor: 3 };
 
@@ -658,7 +660,7 @@ function highlightSite(target) {
 function mapTipFor(targetId) {
   const route = currentView?.routes.find((candidate) => candidate.target.id === targetId);
   if (!route) return null;
-  const km = distanceKm(route.target);
+  const km = route.target.scope === LOCAL_SCOPE ? null : distanceKm(route.target);
   const title = `${route.target.name}, ${cityOf(route.target)}${km != null ? `, ${formatKm(km)}` : ""}`;
   const lines = route.readings.map((reading) => {
     const name = shortLabel(reading.probe);
@@ -686,17 +688,25 @@ function drawRouteMap() {
   if (!routeMap || !currentView) return;
   const { projection, path, land } = routeMap;
   const home = projection(ADDIS);
-  const sites = currentView.routes.filter((route) => coordinatesOf(route.target) && route.target.scope !== LOCAL_SCOPE).map((route) => {
+  const localRoutes = currentView.routes.filter((route) => route.target.scope === LOCAL_SCOPE);
+  const placeInAddis = (route) => {
+    const offset = (localRoutes.indexOf(route) - (localRoutes.length - 1) / 2) * MAP_LOCAL_SPACING;
+    return [home[0] - MAP_LOCAL_DISTANCE, home[1] + offset];
+  };
+  const abroadRoutes = currentView.routes.filter((route) => route.target.scope !== LOCAL_SCOPE && coordinatesOf(route.target));
+  const mapped = [...abroadRoutes, ...localRoutes];
+  const sites = mapped.map((route) => {
     const reading = route.readings[Math.min(mapColumn, route.readings.length - 1)];
-    const city = projection(coordinatesOf(route.target));
-    const line = path({ type: "LineString", coordinates: [ADDIS, coordinatesOf(route.target)] });
+    const local = route.target.scope === LOCAL_SCOPE;
+    const city = local ? placeInAddis(route) : projection(coordinatesOf(route.target));
+    const line = local ? `M${home[0]},${home[1]}L${city[0]},${city[1]}` : path({ type: "LineString", coordinates: [ADDIS, coordinatesOf(route.target)] });
     const flow = MAP_FLOW_SECONDS[reading.state];
     const clustered = route.target.scope === MAP_CLUSTERED_SCOPE;
-    const labelRight = clustered || city[0] >= home[0];
-    return `<g class="map-site${route.target.id === hotTarget ? " hot" : ""}${clustered ? " clustered" : ""}" data-state="${reading.state}" data-target="${escapeHtml(route.target.id)}">
+    const labelRight = !local && (clustered || city[0] >= home[0]);
+    return `<g class="map-site${route.target.id === hotTarget ? " hot" : ""}${clustered ? " clustered" : ""}${local ? " in-addis" : ""}" data-state="${reading.state}" data-target="${escapeHtml(route.target.id)}">
       <path class="map-route" d="${line}"/>${flow ? `<path class="map-flow" d="${line}" style="--flow:${flow}s"/>` : ""}<path class="map-hit" d="${line}"/>
       <circle class="map-city" cx="${city[0]}" cy="${city[1]}" r="3.5"/>
-      <text class="map-label" x="${city[0] + (labelRight ? 8 : -8)}" y="${city[1] + 4}" text-anchor="${labelRight ? "start" : "end"}">${escapeHtml(cityOf(route.target))}</text>
+      <text class="map-label" x="${city[0] + (labelRight ? 8 : -8)}" y="${city[1] + 4}" text-anchor="${labelRight ? "start" : "end"}">${escapeHtml(local ? route.target.name : cityOf(route.target))}</text>
     </g>`;
   }).join("");
   $("route-map").innerHTML = `<path class="map-land" d="${land}"/>${sites}
@@ -796,6 +806,7 @@ function renderVantage(probes) {
     button.addEventListener("click", () => {
       historyProbe = button.dataset.probe;
       saveProbe(historyProbe);
+      hideTip();
       renderVantage(probes);
       loadHistory();
     });
@@ -1020,36 +1031,70 @@ async function loadLatest() {
   }
 }
 
+const historyRunsByProbe = new Map();
+
+function probeSummary(probeId) {
+  return latestData?.probes.find((probe) => probe.probe === probeId);
+}
+
+function describeInterval(minutes) {
+  if (minutes % 60) return `${minutes} minutes`;
+  return minutes === 60 ? "hour" : `${minutes / 60} hours`;
+}
+
+function renderHistory(probeId) {
+  const runs = historyRunsByProbe.get(probeId);
+  const slotMinutes = probeSummary(probeId)?.interval_minutes ?? DEFAULT_INTERVAL_MINUTES;
+  const slotMs = slotMinutes * 60_000;
+  const slotCount = Math.round(HISTORY_HOURS * 60 / slotMinutes);
+  const windowStart = Date.now() - slotCount * slotMs;
+  const runsBySlot = Map.groupBy(runs, (run) => Math.min(slotCount - 1, Math.max(0, Math.floor((Date.parse(run.started_at) - windowStart) / slotMs))));
+  const rows = latestData.targets.map((target) => {
+    const cells = Array.from({ length: slotCount }, (_, slot) => {
+      const inSlot = (runsBySlot.get(slot) ?? []).filter((run) => run.checks[target.id]);
+      if (!inSlot.length) return `<i class="gap" data-tip="${clockTime(windowStart + slot * slotMs)}: no measurement"></i>`;
+      let state = "unknown";
+      const lines = [];
+      for (const run of inSlot) {
+        const check = run.checks[target.id];
+        const runState = combinedState(check, check.download_mbps);
+        state = worse(state, runState);
+        lines.push(`${clockTime(run.started_at)}: ${statusWord(runState, check)}, ${check.ok ? `${formatSeconds(check.response_ms)} response` : "no answer"}${check.download_mbps != null ? `, ${formatMbps(check.download_mbps)} Mbit/s` : ""}`);
+      }
+      return `<i data-state="${state}" data-tip="${escapeHtml(lines.join("\n"))}"></i>`;
+    }).join("");
+    const label = target.scope === LOCAL_SCOPE || target.scope === "google" ? target.name : `${target.name}, ${cityOf(target)}`;
+    return `<div class="strip-name" title="${escapeHtml(target.place)}">${escapeHtml(label)}</div><div class="strip">${cells}</div>`;
+  }).join("");
+  showStrips(rows + `<div class="strip-axis"><span>24 hours ago</span><span>12 hours ago</span><span>now</span></div>`,
+    `One bar per ${describeInterval(slotMinutes)}, oldest on the left.`);
+}
+
+function showStrips(html, lede) {
+  $("strips").innerHTML = html;
+  $("strips").classList.remove("loading");
+  $("strips").removeAttribute("aria-busy");
+  $("strips-lede").textContent = lede;
+}
+
 async function loadHistory() {
   const probe = historyProbe;
   if (!probe || !latestData) return;
+  if (historyRunsByProbe.has(probe)) {
+    renderHistory(probe);
+  } else {
+    $("strips").classList.add("loading");
+    $("strips").setAttribute("aria-busy", "true");
+    $("strips-lede").textContent = `Loading ${probeSummary(probe)?.label ?? probe}…`;
+  }
   try {
-    const response = await fetch(`${API}/api/history?probe=${encodeURIComponent(probe)}&hours=24`, { cache: "no-store" });
-    const runs = (await response.json()).runs;
-    if (probe !== historyProbe) return;
-    const windowStart = Date.now() - HISTORY_SLOTS * SLOT_MS;
-    const runsBySlot = Map.groupBy(runs, (run) => Math.min(HISTORY_SLOTS - 1, Math.max(0, Math.floor((Date.parse(run.started_at) - windowStart) / SLOT_MS))));
-    const rows = latestData.targets.map((target) => {
-      const cells = Array.from({ length: HISTORY_SLOTS }, (_, slot) => {
-        const inSlot = (runsBySlot.get(slot) ?? []).filter((run) => run.checks[target.id]);
-        if (!inSlot.length) return `<i class="gap" data-tip="${clockTime(windowStart + slot * SLOT_MS)}: no measurement"></i>`;
-        let state = "unknown";
-        const lines = [];
-        for (const run of inSlot) {
-          const check = run.checks[target.id];
-          const runState = combinedState(check, check.download_mbps);
-          state = worse(state, runState);
-          lines.push(`${clockTime(run.started_at)}: ${statusWord(runState, check)}, ${check.ok ? `${formatSeconds(check.response_ms)} response` : "no answer"}${check.download_mbps != null ? `, ${formatMbps(check.download_mbps)} Mbit/s` : ""}`);
-        }
-        return `<i data-state="${state}" data-tip="${escapeHtml(lines.join("\n"))}"></i>`;
-      }).join("");
-      const label = target.scope === LOCAL_SCOPE || target.scope === "google" ? target.name : `${target.name}, ${cityOf(target)}`;
-      return `<div class="strip-name" title="${escapeHtml(target.place)}">${escapeHtml(label)}</div><div class="strip">${cells}</div>`;
-    }).join("");
-    $("strips").innerHTML = rows + `<div class="strip-axis"><span>24 hours ago</span><span>12 hours ago</span><span>now</span></div>`;
+    const response = await fetch(`${API}/api/history?probe=${encodeURIComponent(probe)}&hours=${HISTORY_HOURS}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    historyRunsByProbe.set(probe, (await response.json()).runs);
+    if (probe === historyProbe) renderHistory(probe);
   } catch {
-    if (probe !== historyProbe) return;
-    $("strips").innerHTML = `<p class="strip-empty">The history did not load. The page retries every minute.</p>`;
+    if (probe !== historyProbe || historyRunsByProbe.has(probe)) return;
+    showStrips(`<p class="strip-empty">The history did not load. The page retries every minute.</p>`, "Oldest on the left.");
   }
 }
 
@@ -1102,10 +1147,10 @@ $("chart").addEventListener("pointerover", (event) => {
 });
 $("chart").addEventListener("pointerleave", () => highlightSite(null));
 
-function nearestClusteredSite(event) {
+function nearestSiteAmong(event, siteSelector) {
   const svg = $("route-map");
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
-  const cities = [...svg.querySelectorAll(".map-site.clustered")].map((site) => {
+  const cities = [...svg.querySelectorAll(siteSelector)].map((site) => {
     const city = site.querySelector(".map-city");
     return { target: site.dataset.target, distance: Math.hypot(city.cx.baseVal.value - point.x, city.cy.baseVal.value - point.y) };
   });
@@ -1114,7 +1159,8 @@ function nearestClusteredSite(event) {
 
 function pointAtMapRoute(event) {
   const site = event.target.closest(".map-site");
-  const target = site?.classList.contains("clustered") ? nearestClusteredSite(event) : site?.dataset.target ?? null;
+  const overlapping = site?.classList.contains("clustered") ? ".map-site.clustered" : site?.classList.contains("in-addis") ? ".map-site.in-addis" : null;
+  const target = overlapping ? nearestSiteAmong(event, overlapping) : site?.dataset.target ?? null;
   const tipContent = target && mapTipFor(target);
   if (target !== hotTarget) highlightSite(target);
   if (tipContent) showTipAt(event.clientX, event.clientY - 8, tipContent.lines, tipContent.title);
