@@ -155,7 +155,7 @@ class RemoteServerRuleTest(StateTestCase):
 
 
 class RemoteRunTest(StateTestCase):
-    def test_the_home_server_settings_name_the_remote_run(self):
+    def test_the_broadband_server_settings_name_the_remote_run(self):
         remote_output = json.dumps(SAMPLE_RUN | {"probe_label": "datacenter", "interval_minutes": 15}).encode()
         ssh = mock.patch.object(remote.subprocess, "run", side_effect=[
             subprocess.CompletedProcess([], 0, b"", b""),
@@ -293,11 +293,11 @@ class SpoolTest(unittest.TestCase):
 
 class ValidationTest(unittest.TestCase):
     def probe(self, **changes):
-        fields = dict(id="home", label="Home", short_label="Home", plan_mbps=50.0, plan_kind="plan", interval_minutes=15)
+        fields = dict(id="broadband", label="Broadband", short_label="Broadband", plan_mbps=50.0, plan_kind="plan", interval_minutes=15)
         return ProbeIdentity(**(fields | changes))
 
     def test_a_probe_id_the_api_would_refuse_is_caught_before_any_run(self):
-        for bad_id in ("Home-Pi", "home.lan", "", "x" * 33):
+        for bad_id in ("Broadband", "server.lan", "", "x" * 33):
             with self.assertRaises(ConfigError):
                 self.probe(id=bad_id)
 

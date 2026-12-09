@@ -6,5 +6,6 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/tele-status
+ExecStartPre=-/usr/bin/timeout 60 /usr/bin/git pull --ff-only --quiet
 ExecStart=/usr/bin/python3 -m tele_status run
 TimeoutStartSec=5min
