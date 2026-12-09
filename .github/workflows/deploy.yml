@@ -1,13 +1,13 @@
-name: Deploy the API
+name: Deploy
 
 on:
   push:
     branches: [main]
-    paths: ["worker/**", ".github/workflows/deploy-worker.yml"]
+    paths: ["worker/**", "page/**", "deploy/page/**", ".github/workflows/deploy.yml"]
   workflow_dispatch:
 
 concurrency:
-  group: deploy-worker
+  group: deploy
   cancel-in-progress: false
 
 permissions:
@@ -36,5 +36,20 @@ jobs:
       - run: pnpm typecheck
       - name: Apply database migrations
         run: pnpm db:remote
-      - name: Deploy the Worker
+      - name: Deploy the API
         run: pnpm run deploy
+      - name: Deploy the page
+        run: pnpm deploy:page
+      - name: Check that the live page is this commit's
+        working-directory: .
+        run: |
+          page_url="https://$(jq -r '.routes[0].pattern' deploy/page/wrangler.json)/"
+          for _ in $(seq 1 12); do
+            if curl -fsS --max-time 15 "$page_url" | cmp -s - page/index.html; then
+              echo "$page_url serves this commit's page"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$page_url does not serve page/index.html from this commit"
+          exit 1

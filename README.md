@@ -44,7 +44,13 @@ pnpm wrangler secret put INGEST_TOKEN      # the same value as TELE_STATUS_TOKEN
 pnpm run deploy
 ```
 
-After that, merges to `main` that touch `worker/` deploy themselves: [the deploy workflow](.github/workflows/deploy-worker.yml) applies new migrations, then deploys the Worker. Add a `CLOUDFLARE_API_TOKEN` secret (Workers and D1 edit) and a `CLOUDFLARE_ACCOUNT_ID` variable to the repo settings for it.
+Put the page on your own domain: set it as the route in `deploy/page/wrangler.json`, replace every `tele-status.kidus.dev` in `page/index.html` and `page/sitemap.xml` with it, point `PRODUCTION_API` in `page/index.html` at your Worker, then:
+
+```bash
+cd worker && pnpm deploy:page
+```
+
+After that, merges to `main` that touch `worker/` or `page/` deploy themselves: [the deploy workflow](.github/workflows/deploy.yml) applies new migrations, deploys the Worker, then deploys the page and checks that the live site serves it. The page is never deployed ahead of the API it reads from. Add a `CLOUDFLARE_API_TOKEN` secret (Workers and D1 edit) and a `CLOUDFLARE_ACCOUNT_ID` variable to the repo settings for it.
 
 Run the tests with `python3 -m unittest discover -s tests` and `cd worker && pnpm typecheck`. [docs/how-it-works.md](docs/how-it-works.md) explains the runs, the remote server, the spool and local development.
 

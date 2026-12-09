@@ -10,9 +10,10 @@ remote server ─────┘  (sent by the broadband server)    └── GE
 | --- | --- |
 | `tele_status/` | The probe. Python 3.10+ standard library only, nothing to install. |
 | `tele_status/targets.py` | The 25 sites, with where they are and which group the page shows them in. Edit this to add or change a site. |
-| `.github/workflows/` | Applies migrations and deploys the Worker when a merge to `main` changes `worker/`. |
+| `.github/workflows/` | When a merge to `main` changes `worker/` or `page/`: applies migrations, deploys the Worker, deploys the page, then checks that the live site serves that commit's page. A failed step stops the ones after it. |
 | `worker/` | Cloudflare Worker (TypeScript) that stores the runs and serves them to the page. The database tables are built by the files in `worker/migrations/`: the deploy workflow applies new ones before it deploys, or run `pnpm db:remote` by hand before `pnpm run deploy`. |
 | `page/` | The status page and browser speed test in one HTML file, plus its fonts, icons and sitemap. No build step. |
+| `deploy/page/` | Cloudflare settings for the page: every file in `page/` is served as it is, from the domain named there. |
 | `deploy/systemd/` | User timers that run the probe on the broadband server. Each run pulls `main` first and carries on with the code it has if the pull fails. |
 | `tests/` | Tests for the remote server rules, the spool and the settings checks. |
 
