@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tele_status import __main__ as cli, config, remote, spool  # noqa: E402
 from tele_status.aletcloud import AletCloud  # noqa: E402
 from tele_status.config import AletCloudConfig, ConfigError, ProbeIdentity  # noqa: E402
-from tele_status.targets import Target  # noqa: E402
+from tele_status.limits import PAGE_MAX_BYTES  # noqa: E402
+from tele_status.targets import TARGETS, Target  # noqa: E402
 
 REMOTE_SETTINGS = {
     "REMOTE_SSH": "user@server",
@@ -308,7 +309,18 @@ class ValidationTest(unittest.TestCase):
 
     def test_a_target_needs_both_coordinates_or_neither(self):
         with self.assertRaises(ValueError):
-            Target("site", "Site", "Somewhere", "europe", page="https://example.com/", lon=1.0)
+            Target("site", "Site", "Somewhere", "europe", "servers", page="https://example.com/", lon=1.0)
+
+    def test_a_target_group_is_checked_and_sent(self):
+        with self.assertRaises(ValueError):
+            Target("site", "Site", "Somewhere", "europe", "Servers abroad", page="https://example.com/")
+        site = Target("site", "Site", "Somewhere", "europe", "servers", page="https://example.com/")
+        self.assertEqual(site.payload(3)["group"], "servers")
+
+    def test_every_target_has_a_unique_id_and_the_light_run_stays_under_1_mb(self):
+        ids = [target.id for target in TARGETS]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertLess(len(TARGETS) * PAGE_MAX_BYTES, 1_000_000)
 
     def test_aletcloud_needs_both_settings_or_neither(self):
         self.assertIsNone(AletCloudConfig.from_settings({}))

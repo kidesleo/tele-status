@@ -9,8 +9,8 @@ remote server ──┘  (sent by the home server)         └── GET /api/la
 | Path | What it is |
 | --- | --- |
 | `tele_status/` | The probe. Python 3.10+ standard library only, nothing to install. |
-| `tele_status/targets.py` | The 15 sites, with where they are. Edit this to add or change a site. |
-| `worker/` | Cloudflare Worker (TypeScript) and D1 schema that store the runs and serve them to the page. |
+| `tele_status/targets.py` | The 25 sites, with where they are and which group the page shows them in. Edit this to add or change a site. |
+| `worker/` | Cloudflare Worker (TypeScript) that stores the runs and serves them to the page. The database tables are built by the files in `worker/migrations/`: after pulling a new one, run `pnpm db:remote` before `pnpm run deploy`. |
 | `page/` | The status page and browser speed test in one HTML file, plus its fonts, icons and sitemap. No build step. |
 | `deploy/systemd/` | User timers that run the probe on the home server. |
 | `tests/` | Tests for the remote server rules, the spool and the settings checks. |
@@ -19,7 +19,7 @@ remote server ──┘  (sent by the home server)         └── GET /api/la
 
 A **light run** (every 15 minutes) sends one small request to each site. It records the DNS lookup, connection, encryption handshake and time to first byte. It also sends ten pings each to 1.1.1.1 and 8.8.8.8. It uses well under 1 MB.
 
-A **full run** (hourly) adds a download from each site that has a test file, stopped at 5 MB or 10 seconds. It also uploads 2 MB to Cloudflare in Addis Ababa. A full run moves up to about 52 MB, so hourly full runs come to roughly 1.3 GB a day.
+A **full run** (hourly) adds a download from each site that has a test file, stopped at 5 MB or 10 seconds. It also uploads 2 MB to Cloudflare in Addis Ababa. A full run moves up to about 62 MB, so hourly full runs come to roughly 1.5 GB a day.
 
 A **remote run** (every 3 hours) is a full run on the remote server. The home server packs the probe into one file, sends it over SSH, runs it there and deletes it. The remote server needs only Python and always runs the home server's version.
 

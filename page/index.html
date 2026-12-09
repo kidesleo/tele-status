@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ethiopia internet status: live speeds from Addis Ababa | tele-status</title>
-<meta name="description" content="Is the internet slow in Ethiopia right now? Live speeds from Addis Ababa on Ethio Telecom to 15 sites, every 15 minutes, plus a speed test for your connection.">
+<meta name="description" content="Is the internet slow in Ethiopia right now? Live speeds from Addis Ababa on Ethio Telecom to 25 sites, every 15 minutes, plus a speed test for your connection.">
 <link rel="canonical" href="https://tele-status.kidus.dev/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tele-status.kidus.dev/">
@@ -157,6 +157,12 @@
   .axis-scale em { position: absolute; top: 0; transform: translateX(-50%); font: 600 13px var(--sans); font-style: normal; color: var(--state-color); white-space: nowrap; }
   .group { margin: 34px 0 4px; }
   .group-title { font: 700 22px/1.1 var(--condensed); letter-spacing: normal; margin: 0; }
+  .group-tally { font-size: 14.5px; font-weight: 600; margin: 6px 0 0; }
+  .group-fold > summary { list-style: none; cursor: pointer; }
+  .group-fold > summary::-webkit-details-marker { display: none; }
+  .group-toggle { display: inline-block; margin-top: 8px; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .group-toggle::before { content: "Show all " attr(data-count); }
+  .group-fold[open] .group-toggle::before { content: "Hide"; }
   .group-note { font-size: 14px; line-height: 1.45; color: var(--ink-soft); margin: 4px 0 0; max-width: 70ch; }
   .site { margin: 0 -10px; border-bottom: 1px solid rgba(15,27,45,.07); }
   .site summary { list-style: none; cursor: pointer; padding: 12px 10px; border-radius: 10px; row-gap: 5px; align-items: center; transition: background-color .15s ease; }
@@ -384,15 +390,15 @@ const SPEED_POOR_MBPS = 1.1;
 const LOCAL_SCOPE = "ethiopia";
 const YOU = { probe: "you", label: "You" };
 const GROUPS = [
-  { title: "Inside Ethiopia", scopes: ["ethiopia"], note: () => "Slow results here point at the connection itself, not the international links." },
-  { title: "Google and YouTube", scopes: ["google"], note: (routes) => {
-      const connect = routes.flatMap((route) => route.readings.map((reading) => reading.check?.connect_ms)).filter((ms) => ms != null).sort((a, b) => a - b)[0];
-      return "Answered by the nearest Google server, whose location Google does not publish." +
-        (connect != null ? ` The round trip takes about ${Math.round(connect)} ms, so that server is outside Ethiopia.` : "");
-    } },
-  { title: "Outside Ethiopia", everyOtherScope: true, nearestFirst: true,
-    note: () => "Every site below is reached through Ethio Telecom’s international links. Nearest first." },
+  { id: "ethiopia", title: "Inside Ethiopia", note: "Slow results here point at the connection itself, not the international links." },
+  { id: "apps", title: "Apps" },
+  { id: "ai", title: "AI", note: "Each request goes to the company’s own servers, not a nearby copy." },
+  { id: "work", title: "Work and code" },
+  { id: "servers", title: "Servers abroad", nearestFirst: true, folded: true,
+    note: "Test servers in data centers abroad, reached through Ethio Telecom’s international links. Nearest first." },
 ];
+const OTHER_GROUP = { id: "other", title: "Other sites" };
+const TALLY_WORDS = ["Fast", "Slow", "Very slow", "Down"];
 const ADDIS = [38.74, 9.03];
 const EARTH_RADIUS_KM = 6371;
 const NETWORK_NAMES_BY_ASN = { 24757: "Ethio Telecom" };
@@ -414,6 +420,16 @@ const BROWSER_URLS = {
   ethiotelecom: "https://www.ethiotelecom.et/robots.txt",
   google: "https://www.google.com/generate_204",
   youtube: "https://www.youtube.com/generate_204",
+  telebirr: "https://telebirr.ethiotelecom.et/favicon.ico",
+  whatsapp: "https://www.whatsapp.com/favicon.ico",
+  tiktok: "https://www.tiktok.com/favicon.ico",
+  wikipedia: "https://en.wikipedia.org/static/favicon/wikipedia.ico",
+  chatgpt: "https://api.openai.com/v1/models",
+  claude: "https://api.anthropic.com/v1/models",
+  npm: "https://registry.npmjs.org/-/ping",
+  pypi: "https://pypi.org/robots.txt",
+  microsoft365: "https://outlook.office365.com/owa/favicon.ico",
+  teams: "https://teams.microsoft.com/favicon.ico",
   "vultr-jnb": "https://jnb-za-ping.vultr.com/robots.txt",
   "aws-uae": "https://dynamodb.me-central-1.amazonaws.com/ping",
   telegram: "https://web.telegram.org/favicon.ico",
@@ -593,6 +609,10 @@ function coordinatesOf(target) {
   return target.lon != null && target.lat != null ? [target.lon, target.lat] : null;
 }
 
+function isPlacedAbroad(target) {
+  return target.scope !== LOCAL_SCOPE && coordinatesOf(target) != null;
+}
+
 function distanceKm(target) {
   const at = coordinatesOf(target);
   if (!at) return null;
@@ -654,17 +674,44 @@ function siteHtml(route) {
     </details>`;
 }
 
+function groupOf(target) {
+  return GROUPS.find((group) => group.id === target.group) ?? OTHER_GROUP;
+}
+
+function groupTally(routes) {
+  return currentView.columns.map((column, index) => {
+    const counts = new Map();
+    for (const route of routes) {
+      const reading = route.readings[index];
+      const word = reading && !reading.untestable ? statusWord(reading.state, reading.check) : null;
+      if (TALLY_WORDS.includes(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+    const parts = TALLY_WORDS.filter((word) => counts.has(word)).map((word) => `${counts.get(word)} ${word.toLowerCase()}`);
+    return `${shortLabel(column)}: ${parts.length ? parts.join(", ") : "not measured"}.`;
+  }).join(" ");
+}
+
+function groupHtml(group, routes) {
+  const heading = `<h2 class="group-title">${escapeHtml(group.title)}</h2><p class="group-tally">${escapeHtml(groupTally(routes))}</p>`;
+  const note = group.note ? `<p class="group-note">${escapeHtml(group.note)}</p>` : "";
+  const sites = routes.map(siteHtml).join("");
+  if (!group.folded) return `<div class="group">${heading}${note}</div>${sites}`;
+  return `<details class="group-fold" data-group="${group.id}">
+    <summary class="group">${heading}<span class="group-toggle" data-count="${routes.length}"></span></summary>${note}${sites}
+  </details>`;
+}
+
 function renderChart(routes) {
-  const openTargets = [...$("chart").querySelectorAll("details[open]")].map((node) => node.dataset.target);
-  $("chart").innerHTML = GROUPS.map((group) => {
-    const listedScopes = GROUPS.flatMap((candidate) => candidate.scopes ?? []);
-    const inGroup = routes.filter((route) => group.everyOtherScope ? !listedScopes.includes(route.target.scope) : group.scopes.includes(route.target.scope));
+  const openTargets = [...$("chart").querySelectorAll("details.site[open]")].map((node) => node.dataset.target);
+  const openGroups = [...$("chart").querySelectorAll("details.group-fold[open]")].map((node) => node.dataset.group);
+  $("chart").innerHTML = [...GROUPS, OTHER_GROUP].map((group) => {
+    const inGroup = routes.filter((route) => groupOf(route.target) === group);
     if (!inGroup.length) return "";
     if (group.nearestFirst) inGroup.sort((a, b) => (distanceKm(a.target) ?? Infinity) - (distanceKm(b.target) ?? Infinity) || 0);
-    return `<div class="group"><h2 class="group-title">${group.title}</h2><p class="group-note">${escapeHtml(group.note(inGroup))}</p></div>`
-      + inGroup.map(siteHtml).join("");
+    return groupHtml(group, inGroup);
   }).join("");
-  for (const details of $("chart").querySelectorAll("details")) details.open = openTargets.includes(details.dataset.target);
+  for (const details of $("chart").querySelectorAll("details.site")) details.open = openTargets.includes(details.dataset.target);
+  for (const details of $("chart").querySelectorAll("details.group-fold")) details.open = openGroups.includes(details.dataset.group);
   highlightSite(hotTarget);
 }
 
@@ -710,7 +757,7 @@ function drawRouteMap() {
     const offset = (localRoutes.indexOf(route) - (localRoutes.length - 1) / 2) * MAP_LOCAL_SPACING;
     return [home[0] - MAP_LOCAL_DISTANCE, home[1] + offset];
   };
-  const abroadRoutes = currentView.routes.filter((route) => route.target.scope !== LOCAL_SCOPE && coordinatesOf(route.target));
+  const abroadRoutes = currentView.routes.filter((route) => isPlacedAbroad(route.target));
   const mapped = [...abroadRoutes, ...localRoutes];
   const sites = mapped.map((route) => {
     const reading = route.readings[Math.min(mapColumn, route.readings.length - 1)];
@@ -821,7 +868,7 @@ function comparisonTimeNote(probes) {
 }
 
 function renderCompare(probes, targets) {
-  const outsideIds = targets.filter((target) => target.scope !== LOCAL_SCOPE).map((target) => target.id);
+  const outsideIds = targets.filter(isPlacedAbroad).map((target) => target.id);
   const rows = probes.map((probe) => {
     const full = comparedRun(probe);
     const ping = pingTo(full ?? probe.latest, "1.1.1.1");
@@ -1139,7 +1186,7 @@ function renderHistory(probeId) {
       }
       return `<i data-state="${state}" data-tip="${escapeHtml(lines.join("\n"))}"></i>`;
     }).join("");
-    const label = target.scope === LOCAL_SCOPE || target.scope === "google" ? target.name : `${target.name}, ${cityOf(target)}`;
+    const label = target.scope === LOCAL_SCOPE || !coordinatesOf(target) ? target.name : `${target.name}, ${cityOf(target)}`;
     return `<div class="strip-name" title="${escapeHtml(target.place)}">${escapeHtml(label)}</div><div class="strip">${cells}</div>`;
   }).join("");
   showStrips(rows + `<div class="strip-axis"><span>24 hours ago</span><span>12 hours ago</span><span>now</span></div>`,

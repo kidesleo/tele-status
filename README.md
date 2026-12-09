@@ -14,7 +14,7 @@ cd tele-status
 python3 -m tele_status run --print --no-post
 ```
 
-You should see one run as JSON: 15 sites, each with its DNS, connection, handshake and first-byte times.
+You should see one run as JSON: 25 sites, each with its DNS, connection, handshake and first-byte times.
 
 ## Usage
 
