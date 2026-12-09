@@ -166,6 +166,8 @@
   .site-name small { display: block; color: var(--ink-soft); font-weight: 400; font-size: 13.5px; }
   .site-name .distance { color: var(--ink); font-weight: 500; }
   .lane-name { font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
+  .lane-name small { display: block; font-size: 11.5px; line-height: 1.2; }
+  .lane-name small.behind { color: var(--fair); font-weight: 600; }
   .lane { position: relative; height: 12px; border-radius: 3px; background: linear-gradient(90deg, rgba(11,122,90,.07) 0 var(--good-end), rgba(185,119,14,.08) var(--good-end) var(--fair-end), rgba(192,54,44,.07) var(--fair-end)); }
   .lane i { position: absolute; left: 0; top: 2px; bottom: 2px; width: max(6px, var(--width)); border-radius: 2px; background: var(--state-color); transition: width .6s cubic-bezier(.2,.8,.2,1); }
   .lane.down i { width: 100%; background: repeating-linear-gradient(135deg, var(--poor) 0 4px, transparent 4px 8px); opacity: .55; }
@@ -373,6 +375,8 @@ const HISTORY_HOURS = 24;
 const DEFAULT_INTERVAL_MINUTES = 15;
 const STALE_GRACE_MINUTES = 30;
 const SPEED_MAX_AGE_MINUTES = 200;
+const BEHIND_AFTER_MINUTES = 30;
+const MATCH_WINDOW_MINUTES = 30;
 const RESPONSE_GOOD_MS = 800;
 const RESPONSE_POOR_MS = 1800;
 const SPEED_GOOD_MBPS = 5;
@@ -458,6 +462,18 @@ function relativeTime(iso) {
   if (hours === 1) return "1 hour ago";
   if (hours < 36) return `${hours} hours ago`;
   return `${Math.round(hours / 24)} days ago`;
+}
+
+function shortAge(iso) {
+  const minutes = Math.round(minutesSince(iso));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 36 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
+}
+
+function isBehind(iso) {
+  return minutesSince(iso) > BEHIND_AFTER_MINUTES;
 }
 
 function formatSeconds(ms) {
@@ -614,7 +630,8 @@ function renderAxis() {
 }
 
 function laneHtml(reading) {
-  const name = `<span class="lane-name">${escapeHtml(shortLabel(reading.probe))}</span>`;
+  const age = reading.measuredAt ? `<small class="${isBehind(reading.measuredAt) ? "behind" : ""}" title="Measured at ${clockTime(reading.measuredAt)}">${shortAge(reading.measuredAt)}</small>` : "";
+  const name = `<span class="lane-name">${escapeHtml(shortLabel(reading.probe))}${age}</span>`;
   const arriving = reading.browser ? " browser-lane" : "";
   if (reading.untestable) return `${name}<span class="lane-empty${arriving}">Browser cannot test this site</span>`;
   if (!reading.check) return `${name}<span class="lane-empty">Not measured</span>`;
@@ -663,7 +680,7 @@ function mapTipFor(targetId) {
   const km = route.target.scope === LOCAL_SCOPE ? null : distanceKm(route.target);
   const title = `${route.target.name}, ${cityOf(route.target)}${km != null ? `, ${formatKm(km)}` : ""}`;
   const lines = route.readings.map((reading) => {
-    const name = shortLabel(reading.probe);
+    const name = reading.measuredAt && isBehind(reading.measuredAt) ? `${shortLabel(reading.probe)}, ${shortAge(reading.measuredAt)}` : shortLabel(reading.probe);
     if (reading.untestable) return `${name}: browser cannot test`;
     if (!reading.check) return `${name}: not measured`;
     if (!reading.check.ok) return `${name}: no answer`;
@@ -746,16 +763,74 @@ function shareOfPlan(mbps, plan) {
   return `<span class="sub">${Math.round((mbps / plan) * 100)}% of ${formatMbps(plan)}</span>`;
 }
 
+let comparison = null;
+
+function comparisonReference(probes) {
+  const fullRuns = probes.map((probe) => probe.latest_full);
+  if (fullRuns.length < 2 || fullRuns.some((run) => !run)) return null;
+  return fullRuns.map((run) => run.started_at).sort()[0];
+}
+
+async function loadComparison() {
+  const probes = latestData?.probes.slice(0, 2) ?? [];
+  const reference = comparisonReference(probes);
+  if (!reference || minutesSince(reference) > SPEED_MAX_AGE_MINUTES) {
+    if (comparison) {
+      comparison = null;
+      renderCompare(probes, latestData.targets);
+    }
+    return;
+  }
+  if (comparison?.reference === reference) return;
+  comparison = null;
+  const runsByProbe = new Map();
+  for (const probe of probes) {
+    if (probe.latest_full.started_at === reference) {
+      runsByProbe.set(probe.probe, probe.latest_full);
+      continue;
+    }
+    const hours = Math.ceil((minutesSince(reference) + MATCH_WINDOW_MINUTES) / 60);
+    const response = await fetch(`${API}/api/history?probe=${encodeURIComponent(probe.probe)}&hours=${hours}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const gap = (run) => Math.abs(Date.parse(run.started_at) - Date.parse(reference));
+    const nearest = (await response.json()).runs.filter((run) => run.kind === "full").sort((a, b) => gap(a) - gap(b))[0];
+    if (nearest && gap(nearest) <= MATCH_WINDOW_MINUTES * 60_000) runsByProbe.set(probe.probe, nearest);
+  }
+  comparison = { reference, runsByProbe };
+  renderCompare(probes, latestData.targets);
+}
+
+function comparedRun(probe) {
+  return comparison?.runsByProbe.get(probe.probe) ?? freshFullRun(probe);
+}
+
+function durationText(minutes) {
+  if (minutes < 60) return `${Math.round(minutes)} minutes`;
+  const hours = Math.round(minutes / 60);
+  return hours === 1 ? "1 hour" : `${hours} hours`;
+}
+
+function comparisonTimeNote(probes) {
+  const measured = probes.map((probe) => ({ probe, at: comparedRun(probe)?.started_at })).filter((entry) => entry.at);
+  if (measured.length < 2) return "";
+  measured.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const oldest = measured[0];
+  const spread = (Date.parse(measured.at(-1).at) - Date.parse(oldest.at)) / 60_000;
+  if (spread <= MATCH_WINDOW_MINUTES) return `Both connections were measured within ${Math.max(1, Math.round(spread))} minutes of each other, at about ${clockTime(oldest.at)}, so the rows compare like for like.`;
+  return `The ${oldest.probe.label} row is from ${clockTime(oldest.at)}, ${durationText(spread)} before the other, so the rows were not measured at the same time.`;
+}
+
 function renderCompare(probes, targets) {
   const outsideIds = targets.filter((target) => target.scope !== LOCAL_SCOPE).map((target) => target.id);
   const rows = probes.map((probe) => {
-    const ping = pingTo(probe.latest, "1.1.1.1");
+    const full = comparedRun(probe);
+    const ping = pingTo(full ?? probe.latest, "1.1.1.1");
     const loss = ping?.sent ? Math.round((1 - ping.received / ping.sent) * 100) : null;
-    const full = freshFullRun(probe);
     const outside = full ? median(outsideIds.map((id) => full.checks[id]?.download_mbps)) : null;
     const local = full?.checks.cloudflare?.download_mbps ?? null;
+    const measured = full ? `, measured ${clockTime(full.started_at)}` : "";
     return `<tr>
-      <td>${escapeHtml(probe.label)}<span class="sub">${escapeHtml(planText(probe))}</span></td>
+      <td>${escapeHtml(probe.label)}<span class="sub">${escapeHtml(planText(probe))}${measured}</span></td>
       <td data-label="Ping to Cloudflare in Addis Ababa"><b>${ping?.avg_ms != null ? `${Math.round(ping.avg_ms)} ms` : "No reply"}</b>${loss ? `<span class="sub">${loss}% lost</span>` : ""}</td>
       <td data-label="Download from Cloudflare in Addis Ababa, Mbit/s"><b>${formatMbps(local)}</b>${shareOfPlan(local, probe.plan_mbps)}</td>
       <td data-label="Download from sites abroad, Mbit/s"><b>${formatMbps(outside)}</b>${shareOfPlan(outside, probe.plan_mbps)}</td>
@@ -773,11 +848,12 @@ function renderCompare(probes, targets) {
   }
   $("compare").innerHTML = `<thead><tr><th>Connection</th><th>Ping to Cloudflare in Addis Ababa</th><th>Download from Cloudflare in Addis Ababa, Mbit/s</th><th>Download from sites abroad, Mbit/s</th><th>Upload, Mbit/s</th></tr></thead><tbody>${rows.join("")}</tbody>`;
 
-  $("compare-note").textContent = probes.filter((probe) => probe.plan_kind === "cap" && probe.plan_mbps != null).map((capped) => {
-    const upload = freshFullRun(capped)?.upload_mbps;
+  const capNotes = probes.filter((probe) => probe.plan_kind === "cap" && probe.plan_mbps != null).map((capped) => {
+    const upload = comparedRun(capped)?.upload_mbps;
     return `The ${capped.label} plan caps downloads at ${formatMbps(capped.plan_mbps)} Mbit/s, so compare its downloads with ${formatMbps(capped.plan_mbps)}, not with the other connections.` +
       (upload != null && upload > capped.plan_mbps * 1.2 ? ` Uploads reach ${formatMbps(upload)} Mbit/s, so the cap limits downloads only.` : "");
-  }).join(" ");
+  });
+  $("compare-note").textContent = [comparisonTimeNote(probes), ...capNotes].filter(Boolean).join(" ");
 }
 
 function render() {
@@ -1185,7 +1261,7 @@ loadRouteMap().then(() => {
 
 async function refresh() {
   await loadLatest();
-  await loadHistory();
+  await Promise.all([loadHistory(), loadComparison().catch((error) => console.warn("tele-status comparison did not load", error))]);
 }
 
 refresh();
