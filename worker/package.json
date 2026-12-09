@@ -1,0 +1,17 @@
+{
+  "name": "tele-status-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "types": "wrangler types",
+    "typecheck": "wrangler types && tsc --noEmit",
+    "db:local": "wrangler d1 execute tele-status --local --file schema.sql",
+    "db:remote": "wrangler d1 execute tele-status --remote --file schema.sql",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.171.0"
+  }
+}

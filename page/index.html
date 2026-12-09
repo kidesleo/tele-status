@@ -1,0 +1,1077 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tele-status: live internet speeds from Addis Ababa</title>
+<meta name="description" content="Live response times and download speeds from Addis Ababa to 15 sites around the world, plus a speed test you can run from your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='9' cy='16' r='6' fill='%230f1b2d'/%3E%3Cpath d='M15 16h14' stroke='%230b7a5a' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ground: #e4eaf3;
+    --ground-deep: #d5dfec;
+    --ink: #0f1b2d;
+    --ink-soft: #4a5a72;
+    --rule: #b8c4d6;
+    --good: #0b7a5a;
+    --fair: #b9770e;
+    --poor: #c0362c;
+    --unknown: #8a94a6;
+    --condensed: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif;
+    --sans: "IBM Plex Sans", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--ground-deep); }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: linear-gradient(180deg, var(--ground) 0%, var(--ground-deep) 100%);
+    color: var(--ink);
+    font: 400 16px/1.5 var(--sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 40px; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+  [hidden] { display: none !important; }
+
+  .wordmark { font: 700 22px/1 var(--condensed); letter-spacing: -0.01em; margin: 0; }
+  .intro { margin: 36px 0 0; font: 700 clamp(36px, 6vw, 68px)/1 var(--condensed); letter-spacing: -0.02em; }
+  .sources { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; font-size: 14px; color: var(--ink-soft); }
+  .sources li { display: flex; align-items: center; gap: 10px; padding: 7px 14px 7px 12px; border: 1px solid var(--rule); border-radius: 999px; background: rgba(255,255,255,.4); }
+  .sources li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--state-color); }
+  .sources b { color: var(--ink); font-weight: 600; }
+  .stale { margin: 18px 0 0; padding: 12px 16px; max-width: 64ch; border-left: 3px solid var(--fair); background: rgba(255,255,255,.5); border-radius: 0 10px 10px 0; font-size: 15px; }
+
+
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+
+  .tester { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; padding: 10px 28px 10px 10px; border-radius: 999px; background: rgba(255,255,255,.55); border: 1px solid var(--rule); width: fit-content; max-width: 100%; }
+  .test-button { font: 600 15px/1 var(--sans); color: var(--ground); background: var(--ink); border: 0; border-radius: 999px; padding: 15px 24px; cursor: pointer; white-space: nowrap; transition: transform .15s ease; }
+  .test-button:hover:not(:disabled) { transform: translateY(-1px); }
+  .test-button:disabled { opacity: .55; cursor: progress; }
+  .metric { min-width: 88px; }
+  .metric span { display: block; font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+  .metric b { font: 700 26px/1 var(--condensed); letter-spacing: -0.01em; }
+  .metric b small { font: 500 12.5px var(--sans); color: var(--ink-soft); margin-left: 3px; letter-spacing: 0; }
+  .metric[data-active="true"] b { color: var(--good); }
+  .tester-note { margin: 10px 0 0 10px; font-size: 14px; color: var(--ink-soft); max-width: 80ch; }
+
+  .map-strip { position: relative; margin-top: 32px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+  .map-strip svg { display: block; width: 100%; height: auto; }
+  .map-land { fill: #d8e0ec; stroke: #c9d3e2; stroke-width: .5; }
+  .map-route { fill: none; stroke: var(--state-color); stroke-width: 1.4; stroke-linecap: round; opacity: .55; transition: opacity .2s, stroke-width .2s; }
+  .map-flow { fill: none; stroke: var(--state-color); stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 1.5 22; animation: flow var(--flow) linear infinite; opacity: .9; }
+  @keyframes flow { to { stroke-dashoffset: -23.5; } }
+  .map-city { fill: var(--ground); stroke: var(--state-color); stroke-width: 2; }
+  .map-label { fill: var(--ink); font: 600 12px var(--sans); paint-order: stroke; stroke: var(--ground); stroke-width: 3px; opacity: 0; transition: opacity .2s; }
+  .map-site:not(.clustered) .map-label, .map-site.hot .map-label { opacity: 1; }
+  .map-home { fill: var(--ink); }
+  .map-pulse { fill: none; stroke: var(--ink); animation: pulse 2.6s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+  @keyframes pulse { from { transform: scale(1); opacity: .5; } to { transform: scale(4); opacity: 0; } }
+  .map-land { pointer-events: none; }
+  .map-hit { fill: none; stroke: transparent; stroke-width: 18; stroke-linecap: round; pointer-events: stroke; cursor: pointer; }
+  .map-strip svg.dim .map-site:not(.hot) { opacity: .15; }
+  .map-site.hot .map-route { stroke-width: 2.6; opacity: 1; }
+  .map-note { position: absolute; left: 0; bottom: 12px; margin: 0; font-size: 13px; color: var(--ink-soft); max-width: 30ch; }
+  .map-tools { position: absolute; right: 0; bottom: 10px; }
+  .switch { display: inline-flex; border: 1px solid var(--rule); border-radius: 999px; padding: 3px; background: rgba(255,255,255,.55); }
+  .switch button { font: 500 13px/1 var(--sans); color: var(--ink-soft); background: none; border: 0; border-radius: 999px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
+  .switch button[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
+
+  .axis, .site-bars { display: grid; grid-template-columns: 200px 84px minmax(0, 1fr) 130px; column-gap: 12px; }
+  .axis { position: sticky; top: 0; z-index: 3; padding: 16px 0 8px; background: rgba(226,232,242,.97); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--rule); }
+  .axis-head { grid-column: 1 / 3; align-self: end; font-size: 13px; color: var(--ink-soft); }
+  .axis-scale { grid-column: 3; position: relative; height: 36px; }
+  .axis-scale span { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+  .axis-scale em { position: absolute; top: 0; transform: translateX(-50%); font: 600 13px var(--sans); font-style: normal; color: var(--state-color); white-space: nowrap; }
+  .group { margin: 34px 0 4px; }
+  .group-title { font: 700 22px/1.1 var(--condensed); margin: 0; }
+  .group-note { font-size: 14px; line-height: 1.45; color: var(--ink-soft); margin: 4px 0 0; max-width: 70ch; }
+  .site { margin: 0 -10px; border-bottom: 1px solid rgba(15,27,45,.07); }
+  .site summary { list-style: none; cursor: pointer; padding: 12px 10px; border-radius: 10px; row-gap: 5px; align-items: center; transition: background-color .15s ease; }
+  .site summary::-webkit-details-marker { display: none; }
+  .site summary:hover, .site[open] summary, .site.hot summary { background: rgba(255,255,255,.45); }
+  .site-name { grid-row: span var(--rows); align-self: start; font-weight: 600; line-height: 1.25; }
+  .site-name small { display: block; color: var(--ink-soft); font-weight: 400; font-size: 13.5px; }
+  .site-name .distance { color: var(--ink); font-weight: 500; }
+  .lane-name { font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
+  .lane { position: relative; height: 12px; border-radius: 3px; background: linear-gradient(90deg, rgba(11,122,90,.07) 0 var(--good-end), rgba(185,119,14,.08) var(--good-end) var(--fair-end), rgba(192,54,44,.07) var(--fair-end)); }
+  .lane i { position: absolute; left: 0; top: 2px; bottom: 2px; width: max(6px, var(--width)); border-radius: 2px; background: var(--state-color); transition: width .6s cubic-bezier(.2,.8,.2,1); }
+  .lane.down i { width: 100%; background: repeating-linear-gradient(135deg, var(--poor) 0 4px, transparent 4px 8px); opacity: .55; }
+  .lane-value { text-align: right; font: 600 15.5px/1.15 var(--condensed); color: var(--state-color); }
+  .lane-value small { font: 400 12.5px var(--sans); color: var(--ink-soft); margin-left: 4px; white-space: nowrap; }
+  .lane-empty { grid-column: 3 / 5; font-size: 13px; color: var(--ink-soft); }
+  .browser-lane { animation: arrive .5s ease-out both; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(-3px); } }
+
+  .route-detail { margin: 0 142px 0 212px; padding: 4px 0 14px; font-size: 14px; }
+  .timing-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; align-items: center; padding: 5px 0; }
+  .timing-label { color: var(--ink-soft); font-weight: 500; }
+  .timing-bar { display: flex; height: 18px; border-radius: 5px; overflow: hidden; background: rgba(15,27,45,.06); }
+  .timing-bar i { display: flex; align-items: center; min-width: 2px; overflow: hidden; white-space: nowrap; font: 500 11.5px/1 var(--sans); font-style: normal; padding: 0 6px; }
+  .timing-bar i + i { box-shadow: inset 1px 0 0 rgba(255,255,255,.6); }
+  .phase-dns { background: #b9c6d8; color: var(--ink); }
+  .phase-connect { background: #8396b1; color: #fff; }
+  .phase-tls { background: #4f6584; color: #fff; }
+  .phase-wait { background: var(--ink); color: #fff; }
+  .phase-total { background: rgba(15,27,45,.35); color: #fff; }
+  .timing-bar .failed { background: repeating-linear-gradient(135deg, rgba(192,54,44,.25) 0 6px, transparent 6px 12px); color: var(--poor); flex: 1; }
+  .timing-bar .empty { color: var(--ink-soft); flex: 1; }
+  .timing-caption { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0 96px; font-size: 12.5px; color: var(--ink-soft); }
+  .timing-caption .plain::before { display: none; }
+  .timing-caption span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--swatch); }
+
+
+  section.after { margin-top: 72px; }
+  h2 { font: 700 30px/1.1 var(--condensed); letter-spacing: -0.01em; margin: 0 0 6px; }
+  .lede { margin: 0 0 22px; color: var(--ink-soft); max-width: 64ch; }
+  .section-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; margin-bottom: 18px; }
+  .section-head .lede { margin: 0; }
+
+  .vantage { display: inline-flex; border: 1px solid var(--rule); border-radius: 999px; padding: 3px; background: rgba(255,255,255,.35); }
+  .vantage button { font: 500 14px/1 var(--sans); color: var(--ink-soft); background: none; border: 0; border-radius: 999px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+  .vantage button[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
+
+  .strips { display: grid; grid-template-columns: minmax(120px, 210px) 1fr; gap: 6px 16px; align-items: center; }
+  .strip-name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .strip { display: flex; gap: 1px; height: 20px; }
+  .strip i { flex: 1 1 0; min-width: 1px; border-radius: 1px; background: var(--state-color); }
+  .strip i.gap { background: rgba(15,27,45,.07); }
+  .strip i:hover, .strip i.pinned { outline: 2px solid var(--ink); position: relative; z-index: 1; }
+  .strip-axis { grid-column: 2; display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-soft); }
+  .strip-empty { grid-column: 1 / -1; color: var(--ink-soft); }
+  .tip b { font-weight: 600; }
+  .tip { position: fixed; z-index: 10; pointer-events: none; padding: 7px 10px; border-radius: 8px; background: var(--ink); color: var(--ground); font-size: 13px; line-height: 1.4; max-width: 280px; transform: translate(-50%, calc(-100% - 10px)); }
+
+  .compare { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .compare th, .compare td { text-align: right; padding: 12px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  .compare th:first-child, .compare td:first-child { text-align: left; padding-left: 0; }
+  .compare thead th { font-weight: 500; color: var(--ink-soft); font-size: 13px; vertical-align: bottom; }
+  .compare td b { font: 600 18px/1.1 var(--condensed); }
+  .compare .sub { display: block; font-size: 12.5px; color: var(--ink-soft); font-weight: 400; }
+  .compare-note { margin: 14px 0 0; font-size: 14.5px; color: var(--ink-soft); max-width: 70ch; }
+
+  .method { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 40px; font-size: 15px; color: var(--ink-soft); }
+  .method p { margin: 0; }
+  .method strong { color: var(--ink); font-weight: 600; }
+
+  .site-footer { display: flex; flex-direction: column; align-items: center; margin-top: 96px; }
+  .site-footer nav { display: flex; gap: 56px; font-size: 18px; font-weight: 500; margin-bottom: 4px; }
+  .site-footer a { text-decoration: none; }
+  .site-footer a:hover { text-decoration: underline; }
+  .site-footer hr { width: 24rem; max-width: 80%; border: 0; border-top: 1.4px solid #0c0a09; margin: 8px 0 24px; }
+
+  [data-state="good"] { --state-color: var(--good); }
+  [data-state="fair"] { --state-color: var(--fair); }
+  [data-state="poor"] { --state-color: var(--poor); }
+  [data-state="unknown"] { --state-color: var(--unknown); }
+
+  @media (max-width: 720px) {
+    main { padding: 20px 16px 32px; }
+    .intro { margin-top: 28px; }
+    .top { flex-direction: column; align-items: stretch; }
+    .sources { flex-direction: column; gap: 4px; }
+    .sources li { width: 100%; justify-content: space-between; }
+    .sources li > span:first-of-type { flex: 1; }
+    .intro { font-size: 38px; line-height: 1.02; }
+    .tester { width: 100%; border-radius: 18px; padding: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .test-button { grid-column: 1 / -1; width: 100%; }
+    .metric { min-width: 0; }
+    .tester-note { margin-left: 2px; }
+    .map-strip { padding-bottom: 12px; }
+    .map-note, .map-tools { position: static; }
+    .map-note { margin: 6px 0 0; max-width: none; }
+    .map-tools { margin-top: 8px; }
+    .map-tools .switch { width: 100%; }
+    .switch button { flex: 1 1 0; padding: 8px 6px; }
+
+    .axis, .site-bars { grid-template-columns: 78px minmax(0, 1fr) 72px; column-gap: 8px; }
+    .axis { margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+    .axis-head { display: none; }
+    .axis-scale { grid-column: 2; }
+    .axis-scale .minor { display: none; }
+    .site { margin: 0; }
+    .site summary { padding: 12px 0; }
+    .site summary:hover, .site[open] summary, .site.hot summary { background: transparent; }
+    .site-name { grid-column: 1 / -1; grid-row: auto; margin-bottom: 4px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+    .lane-empty { grid-column: 2 / 4; }
+    .lane-value small { display: block; margin: 0; }
+    .route-detail { margin: 0; padding: 0 0 12px; }
+    .timing-row { grid-template-columns: 78px minmax(0, 1fr); gap: 8px; }
+    .route-detail { margin-right: 80px; }
+    .timing-label { font-size: 13px; white-space: nowrap; }
+    .timing-caption { margin-left: 0; }
+
+    .strips { grid-template-columns: 1fr; gap: 4px; }
+    .strip-name { margin-top: 8px; font-size: 13.5px; }
+    .strip-axis { grid-column: 1; }
+    .section-head .vantage { width: 100%; }
+    .vantage button { flex: 1 1 0; padding: 8px 6px; font-size: 13px; }
+    .compare thead { display: none; }
+    .compare, .compare tbody { display: block; }
+    .compare tr { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+    .compare td { display: block; text-align: left; padding: 0; border: 0; }
+    .compare td:first-child { grid-column: 1 / -1; font-weight: 600; }
+    .compare td[data-label]::before { content: attr(data-label); display: block; font-size: 12.5px; color: var(--ink-soft); margin-bottom: 4px; }
+    .site-footer nav { gap: 32px; font-size: 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .map-flow, .map-pulse { animation: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <p class="wordmark">tele-status</p>
+    <ul class="sources" id="sources"></ul>
+  </header>
+  <h1 class="intro">Live internet speeds from Addis Ababa.</h1>
+  <p class="stale" id="stale" hidden></p>
+
+  <div class="tester" aria-live="polite">
+    <button type="button" class="test-button" id="test-button">Test your connection</button>
+    <div class="metric" data-step="ping"><span>Ping to Cloudflare</span><b id="metric-ping">–<small>ms</small></b></div>
+    <div class="metric" data-step="download"><span>Download</span><b id="metric-download">–<small>Mbit/s</small></b></div>
+    <div class="metric" data-step="upload"><span>Upload</span><b id="metric-upload">–<small>Mbit/s</small></b></div>
+    <div class="metric" data-step="sites"><span>Sites timed</span><b id="metric-sites">–</b></div>
+  </div>
+  <p class="tester-note" id="tester-note">About 30 seconds and up to 45 MB of data, against Cloudflare in Addis Ababa. Results stay in your browser.</p>
+
+  <div class="map-strip" id="map-strip" hidden>
+    <svg id="route-map" viewBox="0 0 1132 360" role="img" aria-label="Map of the routes from Addis Ababa to each site"></svg>
+    <p class="map-note">Every route out of Addis Ababa. Faster dots mean a faster answer.</p>
+    <div class="map-tools"><div class="switch" id="map-switch" role="group" aria-label="Color the routes by"></div></div>
+  </div>
+
+  <div class="chart" id="chart-section" aria-label="Response time to each site">
+    <div class="axis" id="axis"></div>
+    <div id="chart"></div>
+  </div>
+
+  <section class="after">
+    <div class="section-head">
+      <div>
+        <h2>The last 24 hours</h2>
+        <p class="lede">One bar per 15 minutes, oldest on the left.</p>
+      </div>
+      <div class="vantage" role="group" aria-label="Connection" id="vantage"></div>
+    </div>
+    <div class="strips" id="strips"></div>
+  </section>
+
+  <section class="after">
+    <h2>Side by side</h2>
+    <p class="lede">The home line and the data center both run on Ethio Telecom in Addis Ababa. When the data center is slow too, the slowdown is not limited to one home line.</p>
+    <div class="compare-wrap"><table class="compare" id="compare"></table></div>
+    <p class="compare-note" id="compare-note"></p>
+  </section>
+
+  <section class="after">
+    <h2>How this is measured</h2>
+    <div class="method">
+      <p><strong>Every 15 minutes</strong> each site gets one small request. Response time is the time to first byte: DNS lookup, connection, encryption handshake, and the wait for the first byte of the answer. Ten pings each go to 1.1.1.1 and 8.8.8.8.</p>
+      <p><strong>Every hour</strong> each site with a test file gets a download, stopped at 5 MB or 10 seconds, and Cloudflare in Addis Ababa gets a 2 MB upload. Speeds are in megabits per second.</p>
+      <p><strong>The data center</strong> runs all of this once every 3 hours, so its results can be up to 3 hours old.</p>
+      <p><strong>Fast</strong> means a response within <span id="limit-response-good"></span> and downloads of <span id="limit-speed-good"></span> or more. <strong>Very slow</strong> means a response over <span id="limit-response-poor"></span> or downloads under <span id="limit-speed-poor"></span>. <strong>Slow</strong> is in between, and <strong>down</strong> means no answer.</p>
+      <p><strong>The limits</strong> come from <a href="https://web.dev/articles/ttfb">web.dev’s time to first byte guidance</a> for response times and <a href="https://support.google.com/youtube/answer/78358">YouTube’s recommended speeds</a> for 1080p and 480p video.</p>
+      <p><strong>Your test</strong> downloads and uploads through Cloudflare in Addis Ababa, the only server here that lets a browser measure speed. Sites abroad only allow timing a small request, so your results show their response times but no download speed.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <nav aria-label="Kidus">
+    <a href="mailto:contact@kidus.dev">Contact</a>
+    <a href="https://github.com/kidesleo">My GitHub</a>
+    <a href="https://github.com/kidesleo/tele-status">Code</a>
+  </nav>
+  <hr>
+</footer>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+
+<script type="module">
+const PRODUCTION_API = "https://tele-status-api.kidus.workers.dev";
+const API = new URLSearchParams(location.search).get("api")
+  ?? (["localhost", "127.0.0.1"].includes(location.hostname) ? "http://localhost:8787" : PRODUCTION_API);
+const REFRESH_MS = 60_000;
+const SAVED_PROBE_KEY = "tele-status-probe";
+const HISTORY_SLOTS = 96;
+const SLOT_MS = 15 * 60_000;
+const DEFAULT_INTERVAL_MINUTES = 15;
+const STALE_GRACE_MINUTES = 30;
+const SPEED_MAX_AGE_MINUTES = 200;
+const RESPONSE_GOOD_MS = 800;
+const RESPONSE_POOR_MS = 1800;
+const SPEED_GOOD_MBPS = 5;
+const SPEED_POOR_MBPS = 1.1;
+const LOCAL_SCOPE = "ethiopia";
+const YOU = { probe: "you", label: "You" };
+const GROUPS = [
+  { title: "Inside Ethiopia", scopes: ["ethiopia"], note: () => "Slow results here point at the connection itself, not the international links." },
+  { title: "Google and YouTube", scopes: ["google"], note: (routes) => {
+      const connect = routes.flatMap((route) => route.readings.map((reading) => reading.check?.connect_ms)).filter((ms) => ms != null).sort((a, b) => a - b)[0];
+      return "Answered by the nearest Google server, whose location Google does not publish." +
+        (connect != null ? ` The round trip takes about ${Math.round(connect)} ms, so that server is outside Ethiopia.` : "");
+    } },
+  { title: "Outside Ethiopia", everyOtherScope: true, nearestFirst: true,
+    note: () => "Every site below is reached through Ethio Telecom’s international links. Nearest first." },
+];
+const ADDIS = [38.74, 9.03];
+const EARTH_RADIUS_KM = 6371;
+const NETWORK_NAMES_BY_ASN = { 24757: "Ethio Telecom" };
+const GENERIC_NETWORK_NAMES = /private customer|customer|subscriber/i;
+const AXIS_MIN_MS = 100;
+const AXIS_MAX_MS = 10_000;
+const MAP_WIDTH = 1132;
+const MAP_HEIGHT = 360;
+const MAP_EXTENT = [[-126, -32], [108, -32], [-126, 66], [108, 66]];
+const MAP_CLUSTERED_SCOPE = "europe";
+const MAP_FLOW_SECONDS = { good: 1.4, fair: 3.5, poor: 9 };
+const STATE_RANK = { unknown: 0, good: 1, fair: 2, poor: 3 };
+
+const CLOUDFLARE = "https://speed.cloudflare.com";
+const BROWSER_URLS = {
+  cloudflare: `${CLOUDFLARE}/__down?bytes=0`,
+  ethiotelecom: "https://www.ethiotelecom.et/robots.txt",
+  google: "https://www.google.com/generate_204",
+  youtube: "https://www.youtube.com/generate_204",
+  "vultr-jnb": "https://jnb-za-ping.vultr.com/robots.txt",
+  "aws-uae": "https://dynamodb.me-central-1.amazonaws.com/ping",
+  telegram: "https://web.telegram.org/favicon.ico",
+  github: "https://github.com/favicon.ico",
+  ovh: "https://proof.ovh.net/robots.txt",
+  "vultr-lon": "https://lon-gb-ping.vultr.com/robots.txt",
+  "vultr-bom": "https://bom-in-ping.vultr.com/robots.txt",
+  "vultr-sgp": "https://sgp-ping.vultr.com/robots.txt",
+};
+const TEST_SECONDS = 8;
+const DOWNLOAD_MAX_BYTES = 30_000_000;
+const UPLOAD_MAX_BYTES = 14_000_000;
+const UPLOAD_CHUNK_BYTES = 2_000_000;
+const SITE_TIMEOUT_MS = 15_000;
+
+let latestData = null;
+let historyProbe = readSavedProbe();
+let browserResult = null;
+let currentView = null;
+let routeMap = null;
+let mapColumn = 0;
+let hotTarget = null;
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const escapeHtml = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const clockTime = (value) => new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const cacheBust = (url) => `${url}${url.includes("?") ? "&" : "?"}tele=${Math.random().toString(36).slice(2)}`;
+
+function readSavedProbe() {
+  try { return localStorage.getItem(SAVED_PROBE_KEY); } catch { return null; }
+}
+
+function saveProbe(probe) {
+  try { localStorage.setItem(SAVED_PROBE_KEY, probe); } catch { /* storage blocked: the choice lasts for this visit only */ }
+}
+
+function minutesSince(iso) { return (Date.now() - Date.parse(iso)) / 60000; }
+
+function relativeTime(iso) {
+  const minutes = Math.round(minutesSince(iso));
+  if (minutes < 1) return "just now";
+  if (minutes === 1) return "1 minute ago";
+  if (minutes < 60) return `${minutes} minutes ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours === 1) return "1 hour ago";
+  if (hours < 36) return `${hours} hours ago`;
+  return `${Math.round(hours / 24)} days ago`;
+}
+
+function formatSeconds(ms) {
+  if (ms == null) return "–";
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
+}
+
+function formatMbps(mbps) {
+  if (mbps == null) return "–";
+  if (mbps < 0.1) return mbps.toFixed(2);
+  if (mbps < 10) return mbps.toFixed(1);
+  return Math.round(mbps).toString();
+}
+
+function median(values) {
+  const sorted = values.filter((value) => value != null).sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+}
+
+function shortLabel(probe) {
+  return probe === YOU ? "You" : probe.short_label ?? probe.label;
+}
+
+function planText(probe) {
+  if (probe.plan_mbps == null) return "";
+  return probe.plan_kind === "cap" ? `${formatMbps(probe.plan_mbps)} Mbit/s download cap` : `${formatMbps(probe.plan_mbps)} Mbit/s plan`;
+}
+
+function responseState(check) {
+  if (!check) return "unknown";
+  const ms = check.response_ms;
+  if (!check.ok || ms == null) return "poor";
+  if (ms <= RESPONSE_GOOD_MS) return "good";
+  if (ms <= RESPONSE_POOR_MS) return "fair";
+  return "poor";
+}
+
+function speedState(mbps) {
+  if (mbps == null) return "unknown";
+  if (mbps >= SPEED_GOOD_MBPS) return "good";
+  if (mbps >= SPEED_POOR_MBPS) return "fair";
+  return "poor";
+}
+
+function worse(a, b) { return STATE_RANK[a] >= STATE_RANK[b] ? a : b; }
+
+function combinedState(check, mbps) {
+  return mbps == null ? responseState(check) : worse(responseState(check), speedState(mbps));
+}
+
+function statusWord(state, check) {
+  if (state === "unknown") return "Not measured";
+  if (check && !check.ok) return "Down";
+  return { good: "Fast", fair: "Slow", poor: "Very slow" }[state];
+}
+
+function freshFullRun(probe) {
+  return probe.latest_full && minutesSince(probe.latest_full.started_at) <= SPEED_MAX_AGE_MINUTES ? probe.latest_full : null;
+}
+
+function readingFor(probe, target) {
+  const check = probe.latest?.checks[target.id];
+  const full = freshFullRun(probe);
+  const speedCheck = full?.checks[target.id];
+  const mbps = speedCheck?.download_mbps ?? null;
+  return { probe, check, speedCheck, mbps, state: combinedState(check, mbps), measuredAt: probe.latest?.started_at };
+}
+
+function youReadingFor(target) {
+  const check = browserResult?.sites[target.id] ?? null;
+  const mbps = target.id === "cloudflare" ? browserResult?.download_mbps ?? null : null;
+  return { probe: YOU, check, speedCheck: null, mbps, state: combinedState(check, mbps), measuredAt: browserResult?.finished_at, browser: true, untestable: !BROWSER_URLS[target.id] };
+}
+
+const TIMING_PHASES = [
+  ["dns", "DNS lookup", "dns_ms"],
+  ["connect", "Connection", "connect_ms"],
+  ["tls", "Encryption handshake", "tls_ms"],
+  ["wait", "Waiting for the server", "ttfb_ms"],
+];
+const PHASE_SWATCHES = { dns: "#b9c6d8", connect: "#8396b1", tls: "#4f6584", wait: "#0f1b2d" };
+
+function timingBarHtml(reading, scaleMs) {
+  const { check } = reading;
+  if (reading.untestable) return `<i class="empty">Browser cannot test this site</i>`;
+  if (!check) return `<i class="empty">Not measured</i>`;
+  if (!check.ok) return `<i class="failed">No answer${check.error ? `: ${escapeHtml(check.error)}` : ""}</i>`;
+  const segment = (phase, label, ms) => {
+    const width = Math.max(0.6, (ms / scaleMs) * 100);
+    return `<i class="phase-${phase}" style="width:${width}%" title="${label}: ${formatSeconds(ms)}">${width >= 18 ? formatSeconds(ms) : ""}</i>`;
+  };
+  if (reading.browser) return segment("total", "Response time, measured as a whole by the browser", check.response_ms);
+  return TIMING_PHASES.filter(([, , key]) => check[key] != null && check[key] > 0)
+    .map(([phase, label, key]) => segment(phase, label, check[key])).join("");
+}
+
+function detailHtml(route) {
+  const totals = route.readings.map((reading) => reading.check?.ok ? reading.check.response_ms : null).filter((ms) => ms != null);
+  const scaleMs = Math.max(800, ...totals);
+  const rows = route.readings.map((reading) => `<div class="timing-row">
+      <span class="timing-label">${escapeHtml(shortLabel(reading.probe))}</span>
+      <div class="timing-bar">${timingBarHtml(reading, scaleMs)}</div>
+    </div>`).join("");
+  const times = route.readings.filter((reading) => reading.check && reading.measuredAt && !reading.browser)
+    .map((reading) => `${shortLabel(reading.probe)} at ${clockTime(reading.measuredAt)}`);
+  const caption = TIMING_PHASES.map(([phase, label]) => `<span style="--swatch:${PHASE_SWATCHES[phase]}">${label}</span>`).join("")
+    + (times.length ? `<span class="plain">Measured: ${escapeHtml(times.join(", "))}</span>` : "");
+  return `<div class="route-detail">${rows}<p class="timing-caption">${caption}</p></div>`;
+}
+
+function axisPercent(ms) {
+  const span = Math.log10(AXIS_MAX_MS) - Math.log10(AXIS_MIN_MS);
+  return Math.max(0, Math.min(100, (Math.log10(ms) - Math.log10(AXIS_MIN_MS)) / span * 100));
+}
+
+function coordinatesOf(target) {
+  return target.lon != null && target.lat != null ? [target.lon, target.lat] : null;
+}
+
+function distanceKm(target) {
+  const at = coordinatesOf(target);
+  if (!at) return null;
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const [lon1, lat1, lon2, lat2] = [ADDIS[0], ADDIS[1], at[0], at[1]].map(radians);
+  const haversine = Math.sin((lat2 - lat1) / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin((lon2 - lon1) / 2) ** 2;
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.sqrt(haversine));
+}
+
+function formatKm(km) {
+  return `${(Math.round(km / 100) * 100).toLocaleString("en")} km`;
+}
+
+function cityOf(target) {
+  return target.place.split(",")[0];
+}
+
+function fillLimits() {
+  $("limit-response-good").textContent = `${RESPONSE_GOOD_MS / 1000} seconds`;
+  $("limit-response-poor").textContent = `${RESPONSE_POOR_MS / 1000} seconds`;
+  $("limit-speed-good").textContent = `${SPEED_GOOD_MBPS} Mbit/s`;
+  $("limit-speed-poor").textContent = `${SPEED_POOR_MBPS} Mbit/s`;
+}
+
+function renderAxis() {
+  const ticks = [100, 200, 500, 1000, 2000, 5000, 10000];
+  const minorTicks = [200, 500, 2000, 5000];
+  const zones = [["Fast", AXIS_MIN_MS, RESPONSE_GOOD_MS, "good"], ["Slow", RESPONSE_GOOD_MS, RESPONSE_POOR_MS, "fair"], ["Very slow", RESPONSE_POOR_MS, AXIS_MAX_MS, "poor"]];
+  $("axis").innerHTML = `<div class="axis-head">Time to answer</div><div class="axis-scale">`
+    + zones.map(([label, from, to, state]) => `<em data-state="${state}" style="left:${(axisPercent(from) + axisPercent(to)) / 2}%">${label}</em>`).join("")
+    + ticks.map((ms) => `<span class="${minorTicks.includes(ms) ? "minor" : ""}" style="left:${axisPercent(ms)}%">${formatSeconds(ms)}</span>`).join("")
+    + `</div>`;
+  $("chart").style.setProperty("--good-end", `${axisPercent(RESPONSE_GOOD_MS)}%`);
+  $("chart").style.setProperty("--fair-end", `${axisPercent(RESPONSE_POOR_MS)}%`);
+}
+
+function laneHtml(reading) {
+  const name = `<span class="lane-name">${escapeHtml(shortLabel(reading.probe))}</span>`;
+  const arriving = reading.browser ? " browser-lane" : "";
+  if (reading.untestable) return `${name}<span class="lane-empty${arriving}">Browser cannot test this site</span>`;
+  if (!reading.check) return `${name}<span class="lane-empty">Not measured</span>`;
+  if (!reading.check.ok) return `${name}<div class="lane down${arriving}" data-state="poor"><i></i></div><div class="lane-value" data-state="poor">Down</div>`;
+  const ms = reading.check.response_ms;
+  return `${name}<div class="lane${arriving}" data-state="${reading.state}"><i style="--width:${axisPercent(ms)}%"></i></div>
+    <div class="lane-value" data-state="${reading.state}">${formatSeconds(ms)}${reading.mbps != null ? `<small>${formatMbps(reading.mbps)} Mbit/s</small>` : ""}</div>`;
+}
+
+function siteHtml(route) {
+  const { target, readings } = route;
+  const km = target.scope === LOCAL_SCOPE ? null : distanceKm(target);
+  return `
+    <details class="site" data-target="${escapeHtml(target.id)}">
+      <summary class="site-bars" style="--rows:${readings.length}">
+        <div class="site-name">${escapeHtml(target.name)}<small>${escapeHtml(target.place)}</small>${km != null ? `<small class="distance">${formatKm(km)} away</small>` : ""}</div>
+        ${readings.map(laneHtml).join("")}
+      </summary>
+      ${detailHtml(route)}
+    </details>`;
+}
+
+function renderChart(routes) {
+  const openTargets = [...$("chart").querySelectorAll("details[open]")].map((node) => node.dataset.target);
+  $("chart").innerHTML = GROUPS.map((group) => {
+    const listedScopes = GROUPS.flatMap((candidate) => candidate.scopes ?? []);
+    const inGroup = routes.filter((route) => group.everyOtherScope ? !listedScopes.includes(route.target.scope) : group.scopes.includes(route.target.scope));
+    if (!inGroup.length) return "";
+    if (group.nearestFirst) inGroup.sort((a, b) => (distanceKm(a.target) ?? Infinity) - (distanceKm(b.target) ?? Infinity) || 0);
+    return `<div class="group"><p class="group-title">${group.title}</p><p class="group-note">${escapeHtml(group.note(inGroup))}</p></div>`
+      + inGroup.map(siteHtml).join("");
+  }).join("");
+  for (const details of $("chart").querySelectorAll("details")) details.open = openTargets.includes(details.dataset.target);
+  highlightSite(hotTarget);
+}
+
+function highlightSite(target) {
+  hotTarget = target;
+  for (const site of document.querySelectorAll(".site, .map-site")) site.classList.toggle("hot", site.dataset.target === hotTarget);
+  $("route-map").classList.toggle("dim", hotTarget != null);
+}
+
+function mapTipFor(targetId) {
+  const route = currentView?.routes.find((candidate) => candidate.target.id === targetId);
+  if (!route) return null;
+  const km = distanceKm(route.target);
+  const title = `${route.target.name}, ${cityOf(route.target)}${km != null ? `, ${formatKm(km)}` : ""}`;
+  const lines = route.readings.map((reading) => {
+    const name = shortLabel(reading.probe);
+    if (reading.untestable) return `${name}: browser cannot test`;
+    if (!reading.check) return `${name}: not measured`;
+    if (!reading.check.ok) return `${name}: no answer`;
+    const speed = reading.mbps != null ? `, ${formatMbps(reading.mbps)} Mbit/s` : "";
+    return `${name}: ${formatSeconds(reading.check.response_ms)}${speed}, ${statusWord(reading.state, reading.check).toLowerCase()}`;
+  });
+  return { title, lines };
+}
+
+async function loadRouteMap() {
+  const [geo, topojson, topology] = await Promise.all([
+    import("https://esm.sh/d3-geo@3"),
+    import("https://esm.sh/topojson-client@3"),
+    fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json").then((response) => response.json()),
+  ]);
+  const projection = geo.geoNaturalEarth1().fitExtent([[10, 10], [MAP_WIDTH - 10, MAP_HEIGHT - 10]], { type: "MultiPoint", coordinates: MAP_EXTENT });
+  const path = geo.geoPath(projection);
+  routeMap = { projection, path, land: path(topojson.feature(topology, topology.objects.countries)) };
+}
+
+function drawRouteMap() {
+  if (!routeMap || !currentView) return;
+  const { projection, path, land } = routeMap;
+  const home = projection(ADDIS);
+  const sites = currentView.routes.filter((route) => coordinatesOf(route.target) && route.target.scope !== LOCAL_SCOPE).map((route) => {
+    const reading = route.readings[Math.min(mapColumn, route.readings.length - 1)];
+    const city = projection(coordinatesOf(route.target));
+    const line = path({ type: "LineString", coordinates: [ADDIS, coordinatesOf(route.target)] });
+    const flow = MAP_FLOW_SECONDS[reading.state];
+    const clustered = route.target.scope === MAP_CLUSTERED_SCOPE;
+    const labelRight = clustered || city[0] >= home[0];
+    return `<g class="map-site${route.target.id === hotTarget ? " hot" : ""}${clustered ? " clustered" : ""}" data-state="${reading.state}" data-target="${escapeHtml(route.target.id)}">
+      <path class="map-route" d="${line}"/>${flow ? `<path class="map-flow" d="${line}" style="--flow:${flow}s"/>` : ""}<path class="map-hit" d="${line}"/>
+      <circle class="map-city" cx="${city[0]}" cy="${city[1]}" r="3.5"/>
+      <text class="map-label" x="${city[0] + (labelRight ? 8 : -8)}" y="${city[1] + 4}" text-anchor="${labelRight ? "start" : "end"}">${escapeHtml(cityOf(route.target))}</text>
+    </g>`;
+  }).join("");
+  $("route-map").innerHTML = `<path class="map-land" d="${land}"/>${sites}
+    <circle class="map-pulse" cx="${home[0]}" cy="${home[1]}" r="4.5"/><circle class="map-home" cx="${home[0]}" cy="${home[1]}" r="4.5"/>`;
+  $("route-map").classList.toggle("dim", hotTarget != null);
+}
+
+function renderMapSwitch(columns) {
+  mapColumn = Math.min(mapColumn, columns.length - 1);
+  $("map-switch").innerHTML = columns.map((probe, index) =>
+    `<button type="button" data-column="${index}" aria-pressed="${index === mapColumn}">${escapeHtml(shortLabel(probe))}</button>`).join("");
+  for (const button of $("map-switch").querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      mapColumn = Number(button.dataset.column);
+      renderMapSwitch(columns);
+      drawRouteMap();
+    });
+  }
+}
+
+function renderSources(probes) {
+  const isStale = (probe) => minutesSince(probe.latest.started_at) > (probe.interval_minutes ?? DEFAULT_INTERVAL_MINUTES) + STALE_GRACE_MINUTES;
+  $("sources").innerHTML = probes.map((probe) =>
+    `<li data-state="${isStale(probe) ? "fair" : "good"}" title="Last checked at ${clockTime(probe.latest.started_at)}"><span><b>${escapeHtml(probe.label)}</b>${probe.plan_mbps != null ? `, ${escapeHtml(planText(probe))}` : ""}</span><span>${relativeTime(probe.latest.started_at)}</span></li>`).join("");
+  const stale = probes.filter(isStale);
+  $("stale").hidden = !stale.length;
+  $("stale").textContent = stale.map((probe) =>
+    `No new results from ${probe.label} since ${clockTime(probe.latest.started_at)}. That connection may be offline or without power, so its results are out of date.`).join(" ");
+}
+
+function pingTo(run, host) {
+  return run?.ping?.find((ping) => ping.host === host) ?? null;
+}
+
+function shareOfPlan(mbps, plan) {
+  if (mbps == null || plan == null) return "";
+  return `<span class="sub">${Math.round((mbps / plan) * 100)}% of ${formatMbps(plan)}</span>`;
+}
+
+function renderCompare(probes, targets) {
+  const outsideIds = targets.filter((target) => target.scope !== LOCAL_SCOPE).map((target) => target.id);
+  const rows = probes.map((probe) => {
+    const ping = pingTo(probe.latest, "1.1.1.1");
+    const loss = ping?.sent ? Math.round((1 - ping.received / ping.sent) * 100) : null;
+    const full = freshFullRun(probe);
+    const outside = full ? median(outsideIds.map((id) => full.checks[id]?.download_mbps)) : null;
+    const local = full?.checks.cloudflare?.download_mbps ?? null;
+    return `<tr>
+      <td>${escapeHtml(probe.label)}<span class="sub">${escapeHtml(planText(probe))}</span></td>
+      <td data-label="Ping to Cloudflare in Addis Ababa"><b>${ping?.avg_ms != null ? `${Math.round(ping.avg_ms)} ms` : "No reply"}</b>${loss ? `<span class="sub">${loss}% lost</span>` : ""}</td>
+      <td data-label="Download from Cloudflare in Addis Ababa, Mbit/s"><b>${formatMbps(local)}</b>${shareOfPlan(local, probe.plan_mbps)}</td>
+      <td data-label="Download from sites abroad, Mbit/s"><b>${formatMbps(outside)}</b>${shareOfPlan(outside, probe.plan_mbps)}</td>
+      <td data-label="Upload, Mbit/s"><b>${formatMbps(full?.upload_mbps ?? null)}</b></td>
+    </tr>`;
+  });
+  if (browserResult) {
+    rows.push(`<tr>
+      <td>You<span class="sub">this browser, ${clockTime(browserResult.finished_at)}</span></td>
+      <td data-label="Ping to Cloudflare in Addis Ababa"><b>${browserResult.ping_ms != null ? `${Math.round(browserResult.ping_ms)} ms` : "–"}</b></td>
+      <td data-label="Download from Cloudflare in Addis Ababa, Mbit/s"><b>${formatMbps(browserResult.download_mbps)}</b></td>
+      <td data-label="Download from sites abroad, Mbit/s"><b>–</b><span class="sub">not testable in a browser</span></td>
+      <td data-label="Upload, Mbit/s"><b>${formatMbps(browserResult.upload_mbps)}</b></td>
+    </tr>`);
+  }
+  $("compare").innerHTML = `<thead><tr><th>Connection</th><th>Ping to Cloudflare in Addis Ababa</th><th>Download from Cloudflare in Addis Ababa, Mbit/s</th><th>Download from sites abroad, Mbit/s</th><th>Upload, Mbit/s</th></tr></thead><tbody>${rows.join("")}</tbody>`;
+
+  $("compare-note").textContent = probes.filter((probe) => probe.plan_kind === "cap" && probe.plan_mbps != null).map((capped) => {
+    const upload = freshFullRun(capped)?.upload_mbps;
+    return `The ${capped.label} plan caps downloads at ${formatMbps(capped.plan_mbps)} Mbit/s, so compare its downloads with ${formatMbps(capped.plan_mbps)}, not with the other connections.` +
+      (upload != null && upload > capped.plan_mbps * 1.2 ? ` Uploads reach ${formatMbps(upload)} Mbit/s, so the cap limits downloads only.` : "");
+  }).join(" ");
+}
+
+function render() {
+  const data = latestData;
+  if (!data || !data.probes.length) return;
+  const probes = data.probes.slice(0, 2);
+  const columns = browserResult ? [...probes, YOU] : probes;
+  const routes = data.targets.map((target) => ({
+    target,
+    readings: columns.map((probe) => probe === YOU ? youReadingFor(target) : readingFor(probe, target)),
+  }));
+  currentView = { columns, routes };
+  renderSources(probes);
+  renderChart(routes);
+  renderMapSwitch(columns);
+  drawRouteMap();
+  renderCompare(probes, data.targets);
+  renderVantage(probes);
+}
+
+function renderVantage(probes) {
+  if (!probes.some((probe) => probe.probe === historyProbe)) historyProbe = probes[0].probe;
+  $("vantage").innerHTML = probes.map((probe) =>
+    `<button type="button" data-probe="${escapeHtml(probe.probe)}" aria-pressed="${probe.probe === historyProbe}">${escapeHtml(probe.label)}</button>`).join("");
+  for (const button of $("vantage").querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      historyProbe = button.dataset.probe;
+      saveProbe(historyProbe);
+      renderVantage(probes);
+      loadHistory();
+    });
+  }
+}
+
+const testProgress = { step: null, bytes: 0, samples: 0 };
+
+const METRIC_UNITS = { ping: "ms", download: "Mbit/s", upload: "Mbit/s", sites: "" };
+
+function setPhase(step, value) {
+  testProgress.step = step;
+  for (const metric of document.querySelectorAll(".metric")) metric.dataset.active = String(metric.dataset.step === step);
+  if (!(step in METRIC_UNITS)) return;
+  const unit = METRIC_UNITS[step];
+  $(`metric-${step}`).innerHTML = `${escapeHtml(value)}${unit ? `<small>${unit}</small>` : ""}`;
+}
+
+function failureMessage() {
+  const blocked = "Your browser blocked the connection to speed.cloudflare.com before any data moved. Privacy extensions, strict tracking protection and some office networks do this. Allow speed.cloudflare.com, or try a private window with extensions turned off.";
+  if (testProgress.step === "ping" && testProgress.samples === 0) return blocked;
+  if ((testProgress.step === "download" || testProgress.step === "upload") && testProgress.bytes === 0) return blocked;
+  const moved = testProgress.bytes > 0 ? `, after ${(testProgress.bytes / 1e6).toFixed(1)} MB` : "";
+  return `The connection dropped during the ${testProgress.step} step${moved}. Start the test again. If the same step keeps failing, the line itself is cutting out.`;
+}
+
+async function measurePing() {
+  const samples = [];
+  const network = await fetch(`${CLOUDFLARE}/meta`, { cache: "no-store", signal: AbortSignal.timeout(SITE_TIMEOUT_MS) }).then((response) => response.json()).catch(() => ({}));
+  for (let attempt = 0; attempt < 9; attempt++) {
+    const url = cacheBust(`${CLOUDFLARE}/__down?bytes=0`);
+    const started = performance.now();
+    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(SITE_TIMEOUT_MS) });
+    await response.arrayBuffer();
+    testProgress.samples += 1;
+    const entry = performance.getEntriesByName(url).at(-1);
+    const elapsed = entry && entry.responseStart > 0 ? entry.responseStart - entry.requestStart : performance.now() - started;
+    if (attempt > 0) samples.push(elapsed);
+    setPhase("ping", Math.round(median(samples) ?? elapsed));
+  }
+  return { ping_ms: median(samples), network };
+}
+
+async function measureDownload() {
+  const started = performance.now();
+  const deadline = started + TEST_SECONDS * 1000;
+  let received = 0;
+  testProgress.bytes = 0;
+  let warmupBytes = null;
+  let warmupAt = null;
+  const controllers = new Set();
+  const stream = async () => {
+    while (performance.now() < deadline && received < DOWNLOAD_MAX_BYTES) {
+      const controller = new AbortController();
+      controllers.add(controller);
+      try {
+        const response = await fetch(cacheBust(`${CLOUDFLARE}/__down?bytes=10000000`), { cache: "no-store", signal: controller.signal });
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          received += value.byteLength;
+          testProgress.bytes = received;
+          if (performance.now() >= deadline || received >= DOWNLOAD_MAX_BYTES) { controller.abort(); break; }
+        }
+      } catch (error) {
+        if (error.name !== "AbortError") throw error;
+      } finally {
+        controllers.delete(controller);
+      }
+    }
+  };
+  const ticker = setInterval(() => {
+    const now = performance.now();
+    if (warmupAt == null && now - started > 1000) { warmupAt = now; warmupBytes = received; }
+    const mbps = warmupAt != null && now > warmupAt + 200 ? (received - warmupBytes) * 8 / ((now - warmupAt) / 1000) / 1e6 : received * 8 / ((now - started) / 1000) / 1e6;
+    setPhase("download", formatMbps(mbps));
+    if (now >= deadline) controllers.forEach((controller) => controller.abort());
+  }, 150);
+  try {
+    await Promise.all([stream(), stream(), stream()]);
+  } finally {
+    clearInterval(ticker);
+    controllers.forEach((controller) => controller.abort());
+  }
+  const finished = performance.now();
+  if (warmupAt != null && finished - warmupAt > 500) return (received - warmupBytes) * 8 / ((finished - warmupAt) / 1000) / 1e6;
+  return received * 8 / ((finished - started) / 1000) / 1e6;
+}
+
+async function measureUpload() {
+  const started = performance.now();
+  const deadline = started + TEST_SECONDS * 1000;
+  const bytes = new Uint8Array(UPLOAD_CHUNK_BYTES);
+  for (let offset = 0; offset < bytes.length; offset += 65536) crypto.getRandomValues(bytes.subarray(offset, offset + 65536));
+  const chunk = new Blob([bytes]);
+  let sent = 0;
+  testProgress.bytes = 0;
+  const requests = new Set();
+  const uploadOnce = () => new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    requests.add(request);
+    let reported = 0;
+    request.upload.onprogress = (event) => { sent += event.loaded - reported; reported = event.loaded; testProgress.bytes = sent; };
+    request.onload = () => { requests.delete(request); resolve(); };
+    request.onerror = () => { requests.delete(request); reject(new Error("upload failed")); };
+    request.onabort = () => { requests.delete(request); resolve(); };
+    request.open("POST", `${CLOUDFLARE}/__up`);
+    request.send(chunk);
+  });
+  const stream = async () => {
+    while (performance.now() < deadline && sent < UPLOAD_MAX_BYTES) await uploadOnce();
+  };
+  const ticker = setInterval(() => {
+    const now = performance.now();
+    setPhase("upload", formatMbps(sent * 8 / ((now - started) / 1000) / 1e6));
+    if (now >= deadline) requests.forEach((request) => request.abort());
+  }, 150);
+  try {
+    await Promise.all([stream(), stream()]);
+  } finally {
+    clearInterval(ticker);
+    requests.forEach((request) => request.abort());
+  }
+  return sent * 8 / ((performance.now() - started) / 1000) / 1e6;
+}
+
+async function timeSite(url) {
+  const busted = cacheBust(url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SITE_TIMEOUT_MS);
+  const started = performance.now();
+  try {
+    await fetch(busted, { mode: "no-cors", cache: "no-store", credentials: "omit", signal: controller.signal });
+  } catch {
+    return { ok: false, response_ms: null, error: controller.signal.aborted ? "timed out" : "blocked or unreachable" };
+  } finally {
+    clearTimeout(timer);
+  }
+  const headersAt = performance.now() - started;
+  for (let wait = 0; wait < 30; wait++) {
+    const entry = performance.getEntriesByName(busted)[0];
+    if (entry) return { ok: true, response_ms: entry.responseStart > 0 ? entry.responseStart - entry.startTime : entry.duration, error: null };
+    await sleep(100);
+  }
+  return { ok: true, response_ms: headersAt, error: null };
+}
+
+async function measureSites(targets) {
+  const sites = {};
+  let finished = 0;
+  setPhase("sites", `0/${targets.length}`);
+  await Promise.all(targets.map(async (target) => {
+    const url = BROWSER_URLS[target.id];
+    sites[target.id] = url ? await timeSite(url) : null;
+    finished += 1;
+    setPhase("sites", `${finished}/${targets.length}`);
+  }));
+  return sites;
+}
+
+function testerNote() {
+  const { asn, asOrganization } = browserResult.network;
+  const provider = NETWORK_NAMES_BY_ASN[asn] ?? (GENERIC_NETWORK_NAMES.test(asOrganization ?? "") ? null : asOrganization);
+  const networkName = provider ? `${provider} (AS${asn})` : asn ? `network AS${asn}` : "your network";
+  const down = Object.values(browserResult.sites).filter((site) => site && !site.ok).length;
+  if (!currentView) return `Measured at ${clockTime(browserResult.finished_at)} through ${networkName}. The list of sites did not load, so only your speed was measured.`;
+  return `Measured at ${clockTime(browserResult.finished_at)} through ${networkName}. Your times are now in the chart below, and the map can color the routes by them.` +
+    (down ? ` ${down} ${down === 1 ? "site" : "sites"} did not answer; ad blockers and other browser extensions can block sites and make them look down.` : "");
+}
+
+async function runBrowserTest() {
+  $("test-button").disabled = true;
+  $("test-button").textContent = "Testing…";
+  $("tester-note").textContent = "Testing. Keep this tab open for about 30 seconds.";
+  Object.assign(testProgress, { step: "ping", bytes: 0, samples: 0 });
+  performance.clearResourceTimings();
+  performance.setResourceTimingBufferSize(500);
+  try {
+    const { ping_ms, network } = await measurePing();
+    const download_mbps = await measureDownload();
+    setPhase("upload", "–");
+    const upload_mbps = await measureUpload();
+    const sites = latestData?.probes.length ? await measureSites(latestData.targets) : {};
+    browserResult = { ping_ms, download_mbps, upload_mbps, sites, network, finished_at: new Date().toISOString() };
+    setPhase("done", "");
+    render();
+    if (currentView) {
+      mapColumn = currentView.columns.indexOf(YOU);
+      renderMapSwitch(currentView.columns);
+      drawRouteMap();
+    }
+    $("tester-note").textContent = testerNote();
+  } catch (error) {
+    setPhase("done", "");
+    $("tester-note").textContent = failureMessage();
+    console.error("tele-status browser test failed", error);
+  } finally {
+    $("test-button").disabled = false;
+    $("test-button").textContent = "Test again";
+  }
+}
+
+$("test-button").addEventListener("click", runBrowserTest);
+
+async function loadLatest() {
+  try {
+    const response = await fetch(`${API}/api/latest`, { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    latestData = await response.json();
+    if (!latestData.probes.length) {
+      $("stale").hidden = false;
+      $("stale").textContent = "No measurements yet. The first results arrive within 15 minutes.";
+      return;
+    }
+    render();
+  } catch (error) {
+    $("stale").hidden = false;
+    $("stale").textContent = `The measurements did not load because the data service did not answer (${error.message}). The page retries every minute.`;
+  }
+}
+
+async function loadHistory() {
+  const probe = historyProbe;
+  if (!probe || !latestData) return;
+  try {
+    const response = await fetch(`${API}/api/history?probe=${encodeURIComponent(probe)}&hours=24`, { cache: "no-store" });
+    const runs = (await response.json()).runs;
+    if (probe !== historyProbe) return;
+    const windowStart = Date.now() - HISTORY_SLOTS * SLOT_MS;
+    const runsBySlot = Map.groupBy(runs, (run) => Math.min(HISTORY_SLOTS - 1, Math.max(0, Math.floor((Date.parse(run.started_at) - windowStart) / SLOT_MS))));
+    const rows = latestData.targets.map((target) => {
+      const cells = Array.from({ length: HISTORY_SLOTS }, (_, slot) => {
+        const inSlot = (runsBySlot.get(slot) ?? []).filter((run) => run.checks[target.id]);
+        if (!inSlot.length) return `<i class="gap" data-tip="${clockTime(windowStart + slot * SLOT_MS)}: no measurement"></i>`;
+        let state = "unknown";
+        const lines = [];
+        for (const run of inSlot) {
+          const check = run.checks[target.id];
+          const runState = combinedState(check, check.download_mbps);
+          state = worse(state, runState);
+          lines.push(`${clockTime(run.started_at)}: ${statusWord(runState, check)}, ${check.ok ? `${formatSeconds(check.response_ms)} response` : "no answer"}${check.download_mbps != null ? `, ${formatMbps(check.download_mbps)} Mbit/s` : ""}`);
+        }
+        return `<i data-state="${state}" data-tip="${escapeHtml(lines.join("\n"))}"></i>`;
+      }).join("");
+      const label = target.scope === LOCAL_SCOPE || target.scope === "google" ? target.name : `${target.name}, ${cityOf(target)}`;
+      return `<div class="strip-name" title="${escapeHtml(target.place)}">${escapeHtml(label)}</div><div class="strip">${cells}</div>`;
+    }).join("");
+    $("strips").innerHTML = rows + `<div class="strip-axis"><span>24 hours ago</span><span>12 hours ago</span><span>now</span></div>`;
+  } catch {
+    if (probe !== historyProbe) return;
+    $("strips").innerHTML = `<p class="strip-empty">The history did not load. The page retries every minute.</p>`;
+  }
+}
+
+function showTipAt(x, top, lines, title = null) {
+  const tip = $("tip");
+  tip.textContent = "";
+  if (title) {
+    const heading = document.createElement("b");
+    heading.textContent = title;
+    tip.append(heading);
+  }
+  lines.forEach((line, i) => { if (i || title) tip.append(document.createElement("br")); tip.append(line); });
+  tip.hidden = false;
+  const half = tip.offsetWidth / 2 + 8;
+  tip.style.left = `${Math.min(Math.max(x, half), innerWidth - half)}px`;
+  tip.style.top = `${top}px`;
+}
+
+function showTip(cell) {
+  const box = cell.getBoundingClientRect();
+  showTipAt(box.left + box.width / 2, box.top, cell.dataset.tip.split("\n"));
+}
+
+function hideTip() {
+  $("tip").hidden = true;
+  document.querySelector(".strip i.pinned")?.classList.remove("pinned");
+}
+
+$("strips").addEventListener("pointerover", (event) => {
+  const cell = event.target.closest(".strip i");
+  if (cell && event.pointerType === "mouse") showTip(cell);
+});
+$("strips").addEventListener("pointerout", (event) => {
+  if (event.pointerType === "mouse" && event.target.closest(".strip i")) hideTip();
+});
+$("strips").addEventListener("click", (event) => {
+  const cell = event.target.closest(".strip i");
+  if (!cell) return;
+  const wasPinned = cell.classList.contains("pinned");
+  hideTip();
+  if (!wasPinned) {
+    cell.classList.add("pinned");
+    showTip(cell);
+  }
+});
+addEventListener("scroll", hideTip, { passive: true });
+$("chart").addEventListener("pointerover", (event) => {
+  const target = event.target.closest(".site")?.dataset.target ?? null;
+  if (target !== hotTarget) highlightSite(target);
+});
+$("chart").addEventListener("pointerleave", () => highlightSite(null));
+
+function nearestClusteredSite(event) {
+  const svg = $("route-map");
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  const cities = [...svg.querySelectorAll(".map-site.clustered")].map((site) => {
+    const city = site.querySelector(".map-city");
+    return { target: site.dataset.target, distance: Math.hypot(city.cx.baseVal.value - point.x, city.cy.baseVal.value - point.y) };
+  });
+  return cities.sort((a, b) => a.distance - b.distance)[0]?.target ?? null;
+}
+
+function pointAtMapRoute(event) {
+  const site = event.target.closest(".map-site");
+  const target = site?.classList.contains("clustered") ? nearestClusteredSite(event) : site?.dataset.target ?? null;
+  const tipContent = target && mapTipFor(target);
+  if (target !== hotTarget) highlightSite(target);
+  if (tipContent) showTipAt(event.clientX, event.clientY - 8, tipContent.lines, tipContent.title);
+  else $("tip").hidden = true;
+}
+$("route-map").addEventListener("pointermove", pointAtMapRoute);
+$("route-map").addEventListener("click", pointAtMapRoute);
+$("route-map").addEventListener("pointerleave", (event) => {
+  if (event.pointerType !== "mouse") return;
+  highlightSite(null);
+  $("tip").hidden = true;
+});
+renderAxis();
+fillLimits();
+loadRouteMap().then(() => {
+  $("map-strip").hidden = false;
+  drawRouteMap();
+}).catch((error) => console.warn("tele-status map did not load", error));
+
+async function refresh() {
+  await loadLatest();
+  await loadHistory();
+}
+
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

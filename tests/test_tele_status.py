@@ -1,0 +1,304 @@
+import fcntl
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.error
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tele_status import __main__ as cli, config, remote, spool  # noqa: E402
+from tele_status.aletcloud import AletCloud  # noqa: E402
+from tele_status.config import AletCloudConfig, ConfigError, ProbeIdentity  # noqa: E402
+from tele_status.targets import Target  # noqa: E402
+
+REMOTE_SETTINGS = {
+    "REMOTE_SSH": "user@server",
+    "REMOTE_PROBE": "datacenter",
+    "REMOTE_PROBE_LABEL": "Data center",
+    "ALETCLOUD_TOKEN": "token",
+    "ALETCLOUD_VM_ID": "1",
+}
+SAMPLE_RUN = {"run_id": "r1", "started_at": "2026-12-09T10:07:00Z", "probe": "datacenter"}
+
+
+def scripted_cloud(*statuses):
+    """The real AletCloud class, so its polling runs, with the API replaced by a scripted status list."""
+
+    class ScriptedCloud(AletCloud):
+        def __init__(self):
+            super().__init__(AletCloudConfig("token", 1))
+            self.upcoming = list(statuses)
+            self.current = statuses[0]
+            self.calls = []
+            self.fail_stop = False
+
+        def status(self):
+            if self.upcoming:
+                self.current = self.upcoming.pop(0)
+            return self.current
+
+        def start(self):
+            self.calls.append("start")
+            self.current = "RUNNING"
+
+        def stop(self):
+            self.calls.append("stop")
+            if self.fail_stop:
+                raise TimeoutError("stopVm did not answer")
+            self.current = "STOPPED"
+
+    return ScriptedCloud()
+
+
+class StateTestCase(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(tempfile.mkdtemp())
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(remote, "STATE_DIR", self.state).start()
+        mock.patch.object(remote, "MARKER", self.state / "remote-started-by-tele-status").start()
+        mock.patch.object(remote, "LOCK", self.state / "remote.lock").start()
+        mock.patch.object(sys, "stderr", io.StringIO()).start()
+        self.clock = [0.0]
+        mock.patch("time.sleep", lambda seconds: self.clock.__setitem__(0, self.clock[0] + seconds)).start()
+        mock.patch("time.monotonic", lambda: self.clock[0]).start()
+        self.ssh_key = self.state / "key"
+        self.ssh_key.write_text("")
+        self.settings = REMOTE_SETTINGS | {"REMOTE_SSH_KEY": str(self.ssh_key)}
+
+
+class RemoteServerRuleTest(StateTestCase):
+    def measure(self, cloud, run_on_remote=None):
+        self.kept = []
+        mock.patch.object(remote, "AletCloud", return_value=cloud).start()
+        mock.patch.object(remote, "run_on_remote", run_on_remote or mock.Mock(return_value=dict(SAMPLE_RUN))).start()
+        return remote.measure_remote(self.settings, True, keep=self.kept.append)
+
+    def test_leaves_a_running_server_alone(self):
+        cloud = scripted_cloud("RUNNING")
+        self.measure(cloud)
+        self.assertEqual(cloud.calls, [])
+        self.assertFalse(remote.MARKER.exists())
+
+    def test_stops_a_server_it_started(self):
+        cloud = scripted_cloud("STOPPED")
+        self.measure(cloud)
+        self.assertEqual(cloud.calls, ["start", "stop"])
+        self.assertFalse(remote.MARKER.exists())
+
+    def test_stops_a_server_it_started_when_the_measurement_fails(self):
+        cloud = scripted_cloud("STOPPED")
+        with self.assertRaises(RuntimeError):
+            self.measure(cloud, run_on_remote=mock.Mock(side_effect=RuntimeError("ssh failed")))
+        self.assertEqual(cloud.calls, ["start", "stop"])
+        self.assertEqual(cloud.current, "STOPPED")
+
+    def test_never_starts_a_server_that_stays_between_states(self):
+        cloud = scripted_cloud("STARTING")
+        with self.assertRaises(TimeoutError):
+            self.measure(cloud)
+        self.assertEqual(cloud.calls, [])
+
+    def test_waits_for_a_server_that_is_stopping_then_starts_it(self):
+        cloud = scripted_cloud("STOPPING", "STOPPING", "STOPPED")
+        self.measure(cloud)
+        self.assertEqual(cloud.calls, ["start", "stop"])
+
+    def test_leaves_alone_a_server_someone_else_was_starting(self):
+        cloud = scripted_cloud("STARTING", "RUNNING")
+        self.measure(cloud)
+        self.assertEqual(cloud.calls, [])
+
+    def test_keeps_the_measurement_when_stopping_fails(self):
+        cloud = scripted_cloud("STOPPED")
+        cloud.fail_stop = True
+        with self.assertRaises(TimeoutError):
+            self.measure(cloud)
+        self.assertEqual(self.kept, [SAMPLE_RUN])
+        self.assertTrue(remote.MARKER.exists())
+
+    def test_without_aletcloud_the_server_is_never_started_or_stopped(self):
+        settings = {key: value for key, value in self.settings.items() if not key.startswith("ALETCLOUD_")}
+        aletcloud = mock.patch.object(remote, "AletCloud").start()
+        mock.patch.object(remote, "run_on_remote", return_value=dict(SAMPLE_RUN)).start()
+        remote.measure_remote(settings, True, keep=lambda payload: None)
+        aletcloud.assert_not_called()
+
+    def test_cleanup_without_a_marker_does_not_call_aletcloud(self):
+        aletcloud = mock.patch.object(remote, "AletCloud").start()
+        remote.cleanup_remote(self.settings)
+        aletcloud.assert_not_called()
+
+    def test_cleanup_stops_a_server_an_earlier_run_left_running(self):
+        cloud = scripted_cloud("RUNNING")
+        mock.patch.object(remote, "AletCloud", return_value=cloud).start()
+        remote.MARKER.write_text("earlier")
+        remote.cleanup_remote(self.settings)
+        self.assertEqual(cloud.calls, ["stop"])
+        self.assertFalse(remote.MARKER.exists())
+
+    def test_cleanup_waits_its_turn_while_a_run_holds_the_lock(self):
+        cloud = scripted_cloud("RUNNING")
+        mock.patch.object(remote, "AletCloud", return_value=cloud).start()
+        remote.MARKER.write_text("live run")
+        with open(remote.LOCK, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            remote.cleanup_remote(self.settings)
+        self.assertEqual(cloud.calls, [])
+
+
+class RemoteRunTest(StateTestCase):
+    def test_the_home_server_settings_name_the_remote_run(self):
+        remote_output = json.dumps(SAMPLE_RUN | {"probe_label": "datacenter", "interval_minutes": 15}).encode()
+        ssh = mock.patch.object(remote.subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 0, b"", b""),
+            subprocess.CompletedProcess([], 0, remote_output, b""),
+        ]).start()
+        payload = remote.run_on_remote(config.RemoteConfig.from_settings(self.settings), True)
+        self.assertEqual(payload["probe_label"], "Data center")
+        self.assertEqual(payload["interval_minutes"], 180)
+        self.assertIn("--probe datacenter --full", ssh.call_args.args[0][-1])
+
+    def test_a_refused_ssh_login_is_reported_with_the_reason(self):
+        mock.patch.object(remote.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 255, b"", b"Permission denied (publickey).")).start()
+        with self.assertRaisesRegex(TimeoutError, "Permission denied"):
+            remote.run_on_remote(config.RemoteConfig.from_settings(self.settings), True)
+
+    def test_the_remote_command_spools_the_run_before_a_stop_that_fails(self):
+        cloud = scripted_cloud("STOPPED")
+        cloud.fail_stop = True
+        mock.patch.object(remote, "AletCloud", return_value=cloud).start()
+        mock.patch.object(remote, "run_on_remote", return_value=dict(SAMPLE_RUN)).start()
+        spooled = spool.Spool(self.state / "spool")
+        mock.patch.object(cli, "Spool", return_value=spooled).start()
+        settings = self.settings | {"TELE_STATUS_API": "https://api.example", "TELE_STATUS_TOKEN": "token"}
+        args = cli.parser().parse_args(["remote", "--full"])
+        with self.assertRaises(TimeoutError):
+            cli.command_remote(args, settings)
+        self.assertEqual(len(spooled.waiting()), 1)
+
+
+class AletCloudSessionTest(unittest.TestCase):
+    def test_an_expired_session_is_replaced_and_the_call_retried(self):
+        cloud = AletCloud(AletCloudConfig("token", 1))
+        cloud.session_id = "old"
+        expired = urllib.error.HTTPError("url", 404, "Not Found", {}, io.BytesIO(b""))
+        sent = []
+
+        def post_once(payload):
+            sent.append((payload["method"], cloud.session_id))
+            if cloud.session_id == "old":
+                raise expired
+            if payload["method"] == "initialize":
+                cloud.session_id = "new"
+            return {"result": {"content": [{"text": '{"status": "STOPPED"}'}]}}
+
+        with mock.patch.object(cloud, "_post_once", side_effect=post_once):
+            self.assertEqual(cloud.status(), "STOPPED")
+        self.assertEqual(sent, [("tools/call", "old"), ("initialize", None),
+                                ("notifications/initialized", "new"), ("tools/call", "new")])
+
+
+class SpoolTest(unittest.TestCase):
+    def setUp(self):
+        self.spool = spool.Spool(Path(tempfile.mkdtemp()) / "spool")
+        self.spool.directory.mkdir()
+        mock.patch.object(sys, "stderr", io.StringIO()).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def write(self, name, content):
+        (self.spool.directory / name).write_text(content)
+
+    def waiting(self):
+        return [path.name for path in self.spool.waiting()]
+
+    def test_a_broken_file_does_not_block_the_runs_after_it(self):
+        self.write("2026-12-09T100000Z-a.json", '{"run_id": "a", "trunc')
+        self.write("2026-12-09T101500Z-b.json", json.dumps({"run_id": "b"}))
+        post = mock.Mock()
+        self.spool.flush(None, post=post)
+        self.assertEqual([call.args[1]["run_id"] for call in post.call_args_list], ["b"])
+        self.assertEqual(self.waiting(), [])
+        self.assertTrue((self.spool.rejected / "2026-12-09T100000Z-a.json").exists())
+
+    def test_a_run_the_api_refuses_for_good_is_set_aside(self):
+        self.write("2026-12-09T100000Z-a.json", json.dumps({"run_id": "a"}))
+        self.write("2026-12-09T101500Z-b.json", json.dumps({"run_id": "b"}))
+        refused = urllib.error.HTTPError("url", 400, "Bad Request", {}, io.BytesIO(b'{"error":"probe"}'))
+        self.spool.flush(None, post=mock.Mock(side_effect=[refused, {}]))
+        self.assertEqual(self.waiting(), [])
+        self.assertTrue((self.spool.rejected / "2026-12-09T100000Z-a.json").exists())
+
+    def test_a_server_error_keeps_every_run_for_later(self):
+        self.write("2026-12-09T100000Z-a.json", json.dumps({"run_id": "a"}))
+        self.write("2026-12-09T101500Z-b.json", json.dumps({"run_id": "b"}))
+        failing = urllib.error.HTTPError("url", 503, "Service Unavailable", {}, io.BytesIO(b""))
+        self.spool.flush(None, post=mock.Mock(side_effect=failing))
+        self.assertEqual(len(self.waiting()), 2)
+        self.assertFalse(self.spool.rejected.exists())
+
+    def test_an_outage_keeps_every_run_for_later(self):
+        self.write("2026-12-09T100000Z-a.json", json.dumps({"run_id": "a"}))
+        self.spool.flush(None, post=mock.Mock(side_effect=urllib.error.URLError("no route")))
+        self.assertEqual(len(self.waiting()), 1)
+
+    def test_a_file_another_flush_already_set_aside_is_skipped(self):
+        self.write("2026-12-09T100000Z-a.json", json.dumps({"run_id": "a"}))
+        path = self.spool.directory / "2026-12-09T100000Z-a.json"
+
+        def refuse_after_the_other_flush_moved_it(api, payload):
+            self.spool.set_aside(path, "moved by the other flush")
+            raise urllib.error.HTTPError("url", 400, "Bad Request", {}, io.BytesIO(b""))
+
+        self.spool.flush(None, post=refuse_after_the_other_flush_moved_it)
+        self.assertEqual(self.waiting(), [])
+
+
+class ValidationTest(unittest.TestCase):
+    def probe(self, **changes):
+        fields = dict(id="home", label="Home", short_label="Home", plan_mbps=50.0, plan_kind="plan", interval_minutes=15)
+        return ProbeIdentity(**(fields | changes))
+
+    def test_a_probe_id_the_api_would_refuse_is_caught_before_any_run(self):
+        for bad_id in ("Home-Pi", "home.lan", "", "x" * 33):
+            with self.assertRaises(ConfigError):
+                self.probe(id=bad_id)
+
+    def test_plan_kind_and_interval_are_checked(self):
+        with self.assertRaises(ConfigError):
+            self.probe(plan_kind="limit")
+        with self.assertRaises(ConfigError):
+            self.probe(interval_minutes=0)
+
+    def test_a_target_needs_both_coordinates_or_neither(self):
+        with self.assertRaises(ValueError):
+            Target("site", "Site", "Somewhere", "europe", page="https://example.com/", lon=1.0)
+
+    def test_aletcloud_needs_both_settings_or_neither(self):
+        self.assertIsNone(AletCloudConfig.from_settings({}))
+        for half in ({"ALETCLOUD_TOKEN": "token"}, {"ALETCLOUD_VM_ID": "1"}):
+            with self.assertRaises(ConfigError):
+                AletCloudConfig.from_settings(half)
+
+    def test_missing_remote_settings_are_named(self):
+        with self.assertRaisesRegex(ConfigError, "REMOTE_SSH"):
+            config.RemoteConfig.from_settings({})
+
+
+class ZipappTest(unittest.TestCase):
+    def test_the_remote_package_holds_the_probe_and_nothing_else(self):
+        names = zipfile.ZipFile(io.BytesIO(remote.build_zipapp())).namelist()
+        self.assertIn("__main__.py", names)
+        self.assertIn("tele_status/measure.py", names)
+        self.assertTrue(all(name == "__main__.py" or name.startswith("tele_status/") for name in names))
+        self.assertFalse(any("__pycache__" in name for name in names))
+
+
+if __name__ == "__main__":
+    unittest.main()

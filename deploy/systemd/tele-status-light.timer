@@ -1,0 +1,9 @@
+[Unit]
+Description=tele-status light run at a quarter, half and three quarters past each hour
+
+[Timer]
+OnCalendar=*:15,30,45
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

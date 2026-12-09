@@ -1,0 +1,9 @@
+[Unit]
+Description=tele-status full run on the hour
+
+[Timer]
+OnCalendar=*:00
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

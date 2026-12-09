@@ -1,0 +1,10 @@
+[Unit]
+Description=tele-status run from the remote server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/tele-status
+ExecStart=/usr/bin/python3 -m tele_status remote --full
+TimeoutStartSec=15min

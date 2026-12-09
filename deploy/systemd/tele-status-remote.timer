@@ -1,0 +1,9 @@
+[Unit]
+Description=tele-status remote server run every 3 hours
+
+[Timer]
+OnCalendar=00/3:07
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
