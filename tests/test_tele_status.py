@@ -16,7 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tele_status import __main__ as cli, config, remote, spool  # noqa: E402
 from tele_status.aletcloud import AletCloud  # noqa: E402
 from tele_status.config import AletCloudConfig, ConfigError, ProbeIdentity  # noqa: E402
-from tele_status.targets import Target  # noqa: E402
+from tele_status.limits import PAGE_MAX_BYTES  # noqa: E402
+from tele_status.targets import TARGETS, Target  # noqa: E402
 
 REMOTE_SETTINGS = {
     "REMOTE_SSH": "user@server",
@@ -154,7 +155,7 @@ class RemoteServerRuleTest(StateTestCase):
 
 
 class RemoteRunTest(StateTestCase):
-    def test_the_home_server_settings_name_the_remote_run(self):
+    def test_the_broadband_server_settings_name_the_remote_run(self):
         remote_output = json.dumps(SAMPLE_RUN | {"probe_label": "datacenter", "interval_minutes": 15}).encode()
         ssh = mock.patch.object(remote.subprocess, "run", side_effect=[
             subprocess.CompletedProcess([], 0, b"", b""),
@@ -292,11 +293,11 @@ class SpoolTest(unittest.TestCase):
 
 class ValidationTest(unittest.TestCase):
     def probe(self, **changes):
-        fields = dict(id="home", label="Home", short_label="Home", plan_mbps=50.0, plan_kind="plan", interval_minutes=15)
+        fields = dict(id="broadband", label="Broadband", short_label="Broadband", plan_mbps=50.0, plan_kind="plan", interval_minutes=15)
         return ProbeIdentity(**(fields | changes))
 
     def test_a_probe_id_the_api_would_refuse_is_caught_before_any_run(self):
-        for bad_id in ("Home-Pi", "home.lan", "", "x" * 33):
+        for bad_id in ("Broadband", "server.lan", "", "x" * 33):
             with self.assertRaises(ConfigError):
                 self.probe(id=bad_id)
 
@@ -308,7 +309,18 @@ class ValidationTest(unittest.TestCase):
 
     def test_a_target_needs_both_coordinates_or_neither(self):
         with self.assertRaises(ValueError):
-            Target("site", "Site", "Somewhere", "europe", page="https://example.com/", lon=1.0)
+            Target("site", "Site", "Somewhere", "europe", "servers", page="https://example.com/", lon=1.0)
+
+    def test_a_target_group_is_checked_and_sent(self):
+        with self.assertRaises(ValueError):
+            Target("site", "Site", "Somewhere", "europe", "Servers abroad", page="https://example.com/")
+        site = Target("site", "Site", "Somewhere", "europe", "servers", page="https://example.com/")
+        self.assertEqual(site.payload(3)["group"], "servers")
+
+    def test_every_target_has_a_unique_id_and_the_light_run_stays_under_1_mb(self):
+        ids = [target.id for target in TARGETS]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertLess(len(TARGETS) * PAGE_MAX_BYTES, 1_000_000)
 
     def test_aletcloud_needs_both_settings_or_neither(self):
         self.assertIsNone(AletCloudConfig.from_settings({}))

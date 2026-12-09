@@ -1,27 +1,28 @@
 # How tele-status works
 
 ```
-home server ────┐                                    ┌── tele-status.kidus.dev
-                ├─ POST /api/runs ─► Worker + D1 ◄───┤      (page/index.html)
-remote server ──┘  (sent by the home server)         └── GET /api/latest, /api/history
+broadband server ──┐                                    ┌── tele-status.kidus.dev
+                   ├─ POST /api/runs ─► Worker + D1 ◄───┤      (page/index.html)
+remote server ─────┘  (sent by the broadband server)    └── GET /api/latest, /api/history
 ```
 
 | Path | What it is |
 | --- | --- |
 | `tele_status/` | The probe. Python 3.10+ standard library only, nothing to install. |
-| `tele_status/targets.py` | The 15 sites, with where they are. Edit this to add or change a site. |
-| `worker/` | Cloudflare Worker (TypeScript) and D1 schema that store the runs and serve them to the page. |
+| `tele_status/targets.py` | The 25 sites, with where they are and which group the page shows them in. Edit this to add or change a site. |
+| `.github/workflows/` | Applies migrations and deploys the Worker when a merge to `main` changes `worker/`. |
+| `worker/` | Cloudflare Worker (TypeScript) that stores the runs and serves them to the page. The database tables are built by the files in `worker/migrations/`: the deploy workflow applies new ones before it deploys, or run `pnpm db:remote` by hand before `pnpm run deploy`. |
 | `page/` | The status page and browser speed test in one HTML file, plus its fonts, icons and sitemap. No build step. |
-| `deploy/systemd/` | User timers that run the probe on the home server. |
+| `deploy/systemd/` | User timers that run the probe on the broadband server. Each run pulls `main` first and carries on with the code it has if the pull fails. |
 | `tests/` | Tests for the remote server rules, the spool and the settings checks. |
 
 ## Runs
 
 A **light run** (every 15 minutes) sends one small request to each site. It records the DNS lookup, connection, encryption handshake and time to first byte. It also sends ten pings each to 1.1.1.1 and 8.8.8.8. It uses well under 1 MB.
 
-A **full run** (hourly) adds a download from each site that has a test file, stopped at 5 MB or 10 seconds. It also uploads 2 MB to Cloudflare in Addis Ababa. A full run moves up to about 52 MB, so hourly full runs come to roughly 1.3 GB a day.
+A **full run** (hourly) adds a download from each site that has a test file, stopped at 5 MB or 10 seconds. It also uploads 2 MB to Cloudflare in Addis Ababa. A full run moves up to about 62 MB, so hourly full runs come to roughly 1.5 GB a day.
 
-A **remote run** (every 3 hours) is a full run on the remote server. The home server packs the probe into one file, sends it over SSH, runs it there and deletes it. The remote server needs only Python and always runs the home server's version.
+A **remote run** (every 3 hours) is a full run on the remote server. The broadband server packs the probe into one file, sends it over SSH, runs it there and deletes it. The remote server needs only Python and always runs the broadband server's version.
 
 ## The remote server
 
@@ -30,7 +31,7 @@ A **remote run** (every 3 hours) is a full run on the remote server. The home se
 - The probe starts it only when it is fully stopped. A VM that is starting or stopping is waited out, never taken over.
 - The probe stops it afterwards only if this run started it, even when the measurement fails.
 - The run is saved before the stop, so a failed stop cannot lose it.
-- `remote-cleanup`, run after every home run, stops a VM that an earlier run left on after a crash or power cut.
+- `remote-cleanup`, run after every broadband run, stops a VM that an earlier run left on after a crash or power cut.
 
 ## The spool
 

@@ -36,6 +36,7 @@ interface IncomingTarget {
   name?: unknown;
   place?: unknown;
   scope?: unknown;
+  group?: unknown;
   lon?: unknown;
   lat?: unknown;
   sort?: unknown;
@@ -108,6 +109,7 @@ interface TargetRow {
   name: string;
   place: string;
   scope: string;
+  group: string | null;
   lon: number | null;
   lat: number | null;
   sort: number;
@@ -286,14 +288,16 @@ async function ingestRun(request: Request, env: Env): Promise<Response> {
     if (typeof target.scope !== "string" || !SCOPE.test(target.scope)) continue;
     statements.push(
       env.DB.prepare(
-        `INSERT INTO targets (id, name, place, scope, lon, lat, sort) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO targets (id, name, place, scope, target_group, lon, lat, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, place = excluded.place, scope = excluded.scope,
+                                       target_group = excluded.target_group,
                                        lon = excluded.lon, lat = excluded.lat, sort = excluded.sort`,
       ).bind(
         target.id,
         textOrNull(target.name, 60) ?? target.id,
         textOrNull(target.place, 60) ?? "",
         target.scope,
+        typeof target.group === "string" && SCOPE.test(target.group) ? target.group : null,
         numberOrNull(target.lon),
         numberOrNull(target.lat),
         numberOrNull(target.sort) ?? 99,
@@ -351,7 +355,7 @@ function shapeRun(row: RunRow, checkRows: CheckRow[]): ShapedRun {
 
 async function latest(env: Env): Promise<Response> {
   const [targets, latestRuns, counts] = await env.DB.batch<unknown>([
-    env.DB.prepare("SELECT id, name, place, scope, lon, lat, sort FROM targets ORDER BY sort, id"),
+    env.DB.prepare("SELECT id, name, place, scope, target_group AS \"group\", lon, lat, sort FROM targets ORDER BY sort, id"),
     env.DB.prepare(
       `WITH ranked AS (
          SELECT runs.*,

@@ -2,7 +2,7 @@
 
 [![AI:W WRITE](https://img.shields.io/badge/AI-WRITE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://0rwx.com)
 
-Live internet speeds from Addis Ababa, measured from a home line and a data center and shown at [tele-status.kidus.dev](https://tele-status.kidus.dev).
+Live internet speeds from Addis Ababa, measured from a broadband line and a data center and shown at [tele-status.kidus.dev](https://tele-status.kidus.dev).
 
 ## Quick start
 
@@ -14,7 +14,7 @@ cd tele-status
 python3 -m tele_status run --print --no-post
 ```
 
-You should see one run as JSON: 15 sites, each with its DNS, connection, handshake and first-byte times.
+You should see one run as JSON: 25 sites, each with its DNS, connection, handshake and first-byte times.
 
 ## Usage
 
@@ -31,7 +31,7 @@ systemctl --user enable --now tele-status-light.timer tele-status-full.timer tel
 sudo loginctl enable-linger "$USER"
 ```
 
-Leave out `tele-status-remote.timer` if you have no remote server. The timers expect the repo at `~/tele-status`.
+Leave out `tele-status-remote.timer` if you have no remote server. The timers expect the repo at `~/tele-status`. Each run first pulls the latest `main`, so merged code reaches the probe by itself. Changes to `deploy/systemd/` still need the `cp` and `daemon-reload` above.
 
 Deploy the API on your own Cloudflare account:
 
@@ -44,6 +44,8 @@ pnpm wrangler secret put INGEST_TOKEN      # the same value as TELE_STATUS_TOKEN
 pnpm run deploy
 ```
 
+After that, merges to `main` that touch `worker/` deploy themselves: [the deploy workflow](.github/workflows/deploy-worker.yml) applies new migrations, then deploys the Worker. Add a `CLOUDFLARE_API_TOKEN` secret (Workers and D1 edit) and a `CLOUDFLARE_ACCOUNT_ID` variable to the repo settings for it.
+
 Run the tests with `python3 -m unittest discover -s tests` and `cd worker && pnpm typecheck`. [docs/how-it-works.md](docs/how-it-works.md) explains the runs, the remote server, the spool and local development.
 
 ## Configuration
@@ -54,8 +56,8 @@ Settings live in `~/.config/tele-status/env`. Environment variables with the sam
 | --- | --- | --- |
 | `TELE_STATUS_API`, `TELE_STATUS_TOKEN` | none | Where runs are sent and the token for it. Needed unless you pass `--no-post`. |
 | `TELE_STATUS_PROBE` | hostname | Id of this machine: lowercase letters, digits and dashes. |
-| `TELE_STATUS_PROBE_LABEL` | the id | Name shown on the page, such as `Home broadband`. |
-| `TELE_STATUS_PROBE_SHORT_LABEL` | the label | Column name on the page, such as `Home`. |
+| `TELE_STATUS_PROBE_LABEL` | the id | Name shown on the page, such as `Broadband`. |
+| `TELE_STATUS_PROBE_SHORT_LABEL` | the label | Column name on the page, such as `Broadband`. |
 | `TELE_STATUS_PLAN_MBPS` | none | Advertised download speed of this connection. |
 | `TELE_STATUS_PLAN_KIND` | `plan` | `plan` or `cap`: whether that speed is a plan or a hard limit. |
 | `TELE_STATUS_INTERVAL_MINUTES` | `15` | How often this machine runs, so the page knows when it is late. |
@@ -68,7 +70,7 @@ Settings live in `~/.config/tele-status/env`. Environment variables with the sam
 ## How AI was used
 
 [![AI:W WRITE](https://img.shields.io/badge/AI-WRITE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://0rwx.com)
-**AI:W, AI collaboration** ([0rwx](https://0rwx.com)). pi with Claude Opus 5.5 wrote the code, the page and this README. I chose the design, the sites and the rules, and I read and commented on every diff before it was committed. Each change also went through tests and AI review.
+**AI:W, AI collaboration** ([0rwx](https://0rwx.com)). Claude Opus 5.5, working as a coding agent, wrote the code, the page and this README. I chose the design, the sites and the rules, and I read and commented on every diff before it was committed. Each change also went through tests and AI review.
 
 ## Help
 

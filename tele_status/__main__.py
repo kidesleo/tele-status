@@ -49,7 +49,7 @@ def parser():
     run = commands.choices["run"]
     run.add_argument("--probe", help="probe id, defaults to TELE_STATUS_PROBE or the hostname")
     run.add_argument("--label", help="name shown on the page")
-    run.add_argument("--short-label", help="column name on the page, such as Home")
+    run.add_argument("--short-label", help="column name on the page, such as Broadband")
     run.add_argument("--plan-mbps", type=float, help="advertised download speed of this connection")
     run.add_argument("--plan-kind", choices=("plan", "cap"), help="whether that speed is a plan or a hard cap")
     run.add_argument("--interval-minutes", type=int, help="how often this probe runs, so the page knows when it is late")

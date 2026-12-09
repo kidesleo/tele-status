@@ -6,8 +6,8 @@
     "dev": "wrangler dev",
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit",
-    "db:local": "wrangler d1 execute tele-status --local --file schema.sql",
-    "db:remote": "wrangler d1 execute tele-status --remote --file schema.sql",
+    "db:local": "wrangler d1 migrations apply tele-status --local",
+    "db:remote": "wrangler d1 migrations apply tele-status --remote",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
