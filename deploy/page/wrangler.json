@@ -1,0 +1,9 @@
+{
+  "$schema": "../../worker/node_modules/wrangler/config-schema.json",
+  "name": "page-tele-status",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "tele-status.kidus.dev", "custom_domain": true }],
+  "assets": { "directory": "../../page" }
+}

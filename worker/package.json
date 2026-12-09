@@ -8,7 +8,8 @@
     "typecheck": "wrangler types && tsc --noEmit",
     "db:local": "wrangler d1 migrations apply tele-status --local",
     "db:remote": "wrangler d1 migrations apply tele-status --remote",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "deploy:page": "wrangler deploy --config ../deploy/page/wrangler.json"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
