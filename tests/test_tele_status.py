@@ -1,4 +1,5 @@
 import fcntl
+import http.client
 import io
 import json
 import subprocess
@@ -203,6 +204,35 @@ class AletCloudSessionTest(unittest.TestCase):
             self.assertEqual(cloud.status(), "STOPPED")
         self.assertEqual(sent, [("tools/call", "old"), ("initialize", None),
                                 ("notifications/initialized", "new"), ("tools/call", "new")])
+
+
+class AletCloudStreamTest(unittest.TestCase):
+    def test_the_reply_is_read_before_the_stream_breaks_off(self):
+        class BrokenStream:
+            headers = http.client.HTTPMessage()
+            headers["Content-Type"] = "text/event-stream; charset=utf-8"
+            headers["Mcp-Session-Id"] = "session"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def __iter__(self):
+                yield b"id:1\n"
+                yield b'data:{"jsonrpc": "2.0", "id": 1, "result": {"note": "progress"}}\n'
+                yield b'data:{"jsonrpc": "2.0", "id": 2, "result": {"content": [{"text": "{\\"status\\": \\"STOPPED\\"}"}]}}\n'
+                raise http.client.IncompleteRead(b"")
+
+            def read(self):
+                raise http.client.IncompleteRead(b"")
+
+        cloud = AletCloud(AletCloudConfig("token", 1))
+        cloud.session_id = "session"
+        cloud.next_id = 1
+        with mock.patch("urllib.request.urlopen", return_value=BrokenStream()):
+            self.assertEqual(cloud.status(), "STOPPED")
 
 
 class SpoolTest(unittest.TestCase):

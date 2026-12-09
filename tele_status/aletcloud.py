@@ -38,13 +38,21 @@ class AletCloud:
         request = urllib.request.Request(self.config.endpoint, data=json.dumps(payload).encode(), headers=headers)
         with urllib.request.urlopen(request, timeout=60) as response:
             self.session_id = response.headers.get("Mcp-Session-Id", self.session_id)
-            body = response.read().decode()
-        if "id" not in payload:
-            return None
-        for line in body.splitlines():
-            if line.startswith("data:"):
-                return json.loads(line[5:])
-        return json.loads(body) if body.strip() else None
+            if "id" not in payload:
+                return None
+            if response.headers.get_content_type() == "text/event-stream":
+                return self._reply_from_stream(response, payload["id"])
+            return json.loads(response.read())
+
+    @staticmethod
+    def _reply_from_stream(response, request_id):
+        """AletCloud breaks the stream off after the reply, so read events only until the reply arrives."""
+        for line in response:
+            if line.startswith(b"data:"):
+                message = json.loads(line[5:])
+                if message.get("id") == request_id:
+                    return message
+        raise RuntimeError(f"AletCloud stream ended without a reply to request {request_id}")
 
     def _take_id(self):
         self.next_id += 1
