@@ -1,88 +1,79 @@
 # tele-status
 
-Live internet speeds from Addis Ababa, at [tele-status.kidus.dev](https://tele-status.kidus.dev).
+[![AI:W WRITE](https://img.shields.io/badge/AI-WRITE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://0rwx.com)
 
-A server on a 50 Mbit/s home broadband line in Addis Ababa times 15 sites inside and outside Ethiopia every 15 minutes. A second server in an Addis Ababa data center does the same every 3 hours. The page shows the latest results side by side, with a speed test you can run from your own browser.
+Live internet speeds from Addis Ababa, measured from a home line and a data center and shown at [tele-status.kidus.dev](https://tele-status.kidus.dev).
 
-## How it fits together
+## Quick start
 
-```
-home server ────┐                                    ┌── tele-status.kidus.dev
-                ├─ POST /api/runs ─► Worker + D1 ◄───┤      (page/index.html)
-remote server ──┘  (sent by the home server)         └── GET /api/latest, /api/history
-```
-
-| Path | What it is |
-| --- | --- |
-| `tele_status/` | The probe. Python 3.10+ standard library only, nothing to install. |
-| `tele_status/targets.py` | The 15 sites, with where they are. Edit this to add or change a site. |
-| `worker/` | Cloudflare Worker (TypeScript) and D1 schema that store the runs and serve them to the page. |
-| `page/index.html` | The status page and browser speed test. One file, no build step. |
-| `deploy/systemd/` | User timers that run the probe on the home server. |
-| `env.example` | The probe's settings. |
-| `tests/` | Tests for the remote server rules, the spool and the settings checks. |
-
-## What is measured
-
-Every **light run** (every 15 minutes) sends one small request to each site and records the DNS lookup, connection, encryption handshake and time to first byte, plus ten pings each to 1.1.1.1 and 8.8.8.8. It uses well under 1 MB.
-
-Every **full run** (hourly) adds a download from each site that has a test file, stopped at 5 MB or 10 seconds, and a 2 MB upload to Cloudflare in Addis Ababa. A full run moves up to about 52 MB, so hourly full runs come to roughly 1.3 GB a day on the broadband line.
-
-The **remote run** (every 3 hours) runs a full run on the remote server. The home server packs the probe into one file, sends it over SSH, runs it there and deletes it, so the remote server needs only Python and always runs the same version. Which server is set in `REMOTE_SSH`.
-
-If `ALETCLOUD_TOKEN` and `ALETCLOUD_VM_ID` are set, the remote server is an AletCloud VM that stays off between runs. The probe starts it only when it is fully stopped, and stops it afterwards only if this run started it, even when the measurement fails. `remote-cleanup`, run after every run, stops a VM that an earlier run left on after a crash or power cut. Leave both settings out for a server that stays on. Setting only one of them is an error.
-
-Results are rated against published limits: [web.dev’s time to first byte guidance](https://web.dev/articles/ttfb) (fast within 0.8 s, very slow over 1.8 s) and [YouTube’s recommended speeds](https://support.google.com/youtube/answer/78358) (fast from 5 Mbit/s, very slow under 1.1 Mbit/s).
-
-No IP address is stored. Each run records only which Cloudflare data center and country it reached Cloudflare through. Runs are kept for good. The browser test's results never leave the visitor's browser.
-
-## Run the probe
+You need Python 3.10 or newer. Nothing else to install.
 
 ```bash
-git clone https://github.com/kidesleo/tele-status ~/tele-status
+git clone https://github.com/kidesleo/tele-status
+cd tele-status
+python3 -m tele_status run --print --no-post
+```
+
+You should see one run as JSON: 15 sites, each with its DNS, connection, handshake and first-byte times.
+
+## Usage
+
+Run the probe on a schedule and send the runs to the API:
+
+```bash
 mkdir -p ~/.config/tele-status
-cp ~/tele-status/env.example ~/.config/tele-status/env
-chmod 600 ~/.config/tele-status/env    # then fill in the API address and token
-
-cd ~/tele-status
-python3 -m tele_status run --print --no-post          # one light run, printed only
-python3 -m tele_status run --full --print --no-post   # one full run, printed only
-python3 -m tele_status remote --print --no-post       # one run on the remote server
-```
-
-Every run is written to `~/.local/state/tele-status/spool` first and deleted once the API has it, so runs made during an outage are sent with the next successful one, or by hand with `python3 -m tele_status flush`. A run the API refuses for good is moved to `spool/rejected/` so it cannot hold up the rest. This is state rather than cache: unsent runs must survive a reboot.
-
-To run it on a schedule as a user service:
-
-```bash
+cp env.example ~/.config/tele-status/env
+chmod 600 ~/.config/tele-status/env    # then fill in the settings below
 mkdir -p ~/.config/systemd/user
-cp ~/tele-status/deploy/systemd/* ~/.config/systemd/user/
+cp deploy/systemd/* ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now tele-status-light.timer tele-status-full.timer
-systemctl --user enable --now tele-status-remote.timer    # only with the REMOTE_ settings filled in
-sudo loginctl enable-linger "$USER"                        # keep the timers running while logged out
+systemctl --user enable --now tele-status-light.timer tele-status-full.timer tele-status-remote.timer
+sudo loginctl enable-linger "$USER"
 ```
 
-The tests need nothing installed:
+Leave out `tele-status-remote.timer` if you have no remote server. The timers expect the repo at `~/tele-status`.
 
-```bash
-python3 -m unittest discover -s tests
-```
-
-## Deploy the API
+Deploy the API on your own Cloudflare account:
 
 ```bash
 cd worker
 pnpm install
 pnpm wrangler d1 create tele-status        # put the printed database_id in wrangler.jsonc
-pnpm db:remote                             # create the tables
-pnpm wrangler secret put INGEST_TOKEN      # the same value as TELE_STATUS_TOKEN on the probe
-pnpm typecheck
+pnpm db:remote
+pnpm wrangler secret put INGEST_TOKEN      # the same value as TELE_STATUS_TOKEN
 pnpm run deploy
 ```
 
-For local development, put `INGEST_TOKEN=<anything>` in `worker/.dev.vars`, run `pnpm db:local` and `pnpm dev`, and open the page with `?api=http://localhost:8787`. On `localhost` the page uses that address by default.
+Run the tests with `python3 -m unittest discover -s tests` and `cd worker && pnpm typecheck`. [docs/how-it-works.md](docs/how-it-works.md) explains the runs, the remote server, the spool and local development.
 
-## The browser test
+## Configuration
 
-Your browser measures ping, download and upload against Cloudflare in Addis Ababa, the only server here that lets a browser measure speed, then times one small request to each site. Sites abroad only allow timing, so your results show their response times but no download speed. Hetzner refuses browser requests altogether.
+Settings live in `~/.config/tele-status/env`. Environment variables with the same names override them.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `TELE_STATUS_API`, `TELE_STATUS_TOKEN` | none | Where runs are sent and the token for it. Needed unless you pass `--no-post`. |
+| `TELE_STATUS_PROBE` | hostname | Id of this machine: lowercase letters, digits and dashes. |
+| `TELE_STATUS_PROBE_LABEL` | the id | Name shown on the page, such as `Home broadband`. |
+| `TELE_STATUS_PROBE_SHORT_LABEL` | the label | Column name on the page, such as `Home`. |
+| `TELE_STATUS_PLAN_MBPS` | none | Advertised download speed of this connection. |
+| `TELE_STATUS_PLAN_KIND` | `plan` | `plan` or `cap`: whether that speed is a plan or a hard limit. |
+| `TELE_STATUS_INTERVAL_MINUTES` | `15` | How often this machine runs, so the page knows when it is late. |
+| `REMOTE_SSH`, `REMOTE_SSH_KEY` | none | The remote server's SSH login and key. |
+| `REMOTE_PROBE`, `REMOTE_PROBE_LABEL` | none | The remote server's id and name on the page. |
+| `REMOTE_PROBE_SHORT_LABEL`, `REMOTE_PLAN_MBPS`, `REMOTE_PLAN_KIND` | as above | The same as the `TELE_STATUS_` settings, for the remote server. |
+| `REMOTE_INTERVAL_MINUTES` | `180` | How often the remote server runs. |
+| `ALETCLOUD_TOKEN`, `ALETCLOUD_VM_ID` | none | Set both to start and stop an AletCloud VM around each remote run. |
+
+## How AI was used
+
+[![AI:W WRITE](https://img.shields.io/badge/AI-WRITE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://0rwx.com)
+**AI:W, AI collaboration** ([0rwx](https://0rwx.com)). pi with Claude Opus 5.5 wrote the code, the page and this README. I chose the design, the sites and the rules, and I read and commented on every diff before it was committed. Each change also went through tests and AI review.
+
+## Help
+
+Open an issue at [github.com/kidesleo/tele-status/issues](https://github.com/kidesleo/tele-status/issues).
+
+## License
+
+[MIT](LICENSE). The fonts in `page/fonts/` are IBM Plex, under the [SIL Open Font License](page/fonts/OFL.txt).
