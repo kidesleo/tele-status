@@ -205,6 +205,16 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+function responseMs(check: IncomingCheck): number | null {
+  let stepsMs = 0;
+  for (const step of [check.dns_ms, check.connect_ms, check.tls_ms, check.ttfb_ms]) {
+    const stepMs = numberOrNull(step);
+    if (stepMs === null) return numberOrNull(check.response_ms);
+    stepsMs += stepMs;
+  }
+  return Math.round(stepsMs * 10) / 10;
+}
+
 function textOrNull(value: unknown, maxLength = 160): string | null {
   return typeof value === "string" ? value.slice(0, maxLength) : null;
 }
@@ -325,7 +335,7 @@ async function ingestRun(request: Request, env: Env): Promise<Response> {
         numberOrNull(check.connect_ms),
         numberOrNull(check.tls_ms),
         numberOrNull(check.ttfb_ms),
-        numberOrNull(check.response_ms),
+        responseMs(check),
         numberOrNull(check.total_ms),
         textOrNull(check.error),
         numberOrNull(check.download?.mbps),

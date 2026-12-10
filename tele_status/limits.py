@@ -3,6 +3,7 @@ USER_AGENT = "tele-status/1 (+https://github.com/kidesleo/tele-status)"
 
 PAGE_TIMEOUT_SECONDS = 15
 PAGE_MAX_BYTES = 32 * 1024
+SITE_TURN_SECONDS = 2
 UPLOAD_URL = "https://speed.cloudflare.com/__up"
 UPLOAD_REQUEST_BYTES = 25_000_000
 UPLOAD_BLOCK_BYTES = 50_000

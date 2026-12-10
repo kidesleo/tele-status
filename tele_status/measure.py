@@ -1,4 +1,5 @@
 import concurrent.futures
+import functools
 import http.client
 import os
 import re
@@ -15,8 +16,8 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from .limits import (BURST_WINDOW_SECONDS, LINE_SPEED_STREAMS, PAGE_MAX_BYTES, PAGE_TIMEOUT_SECONDS, PING_COUNT,
-                     PING_HOSTS, SAMPLE_SECONDS, STREAM_TIMEOUT_SECONDS, TRANSFER_SECONDS, UPLOAD_BLOCK_BYTES,
-                     UPLOAD_REQUEST_BYTES, UPLOAD_URL, USER_AGENT, VERSION, WARMUP_SECONDS)
+                     PING_HOSTS, SAMPLE_SECONDS, SITE_TURN_SECONDS, STREAM_TIMEOUT_SECONDS, TRANSFER_SECONDS,
+                     UPLOAD_BLOCK_BYTES, UPLOAD_REQUEST_BYTES, UPLOAD_URL, USER_AGENT, VERSION, WARMUP_SECONDS)
 from .targets import TARGETS
 
 
@@ -104,9 +105,21 @@ def describe_error(error):
     return f"{type(error).__name__}: {error}"[:120]
 
 
+@functools.cache
+def tls_context(verify_tls):
+    context = ssl.create_default_context()
+    if not verify_tls:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
 def open_https(url, verify_tls, timeout):
     parts = urlsplit(url)
     host, port = parts.hostname, parts.port or 443
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    context = tls_context(verify_tls)
+    connection = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
     timings = Timings()
     started = time.monotonic()
     address = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4]
@@ -114,16 +127,10 @@ def open_https(url, verify_tls, timeout):
     phase_start = time.monotonic()
     raw_socket = socket.create_connection(address, timeout=timeout)
     timings.connect_ms = milliseconds_since(phase_start)
-    context = ssl.create_default_context()
-    if not verify_tls:
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
+    raw_socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     phase_start = time.monotonic()
-    tls_socket = context.wrap_socket(raw_socket, server_hostname=host)
+    connection.sock = context.wrap_socket(raw_socket, server_hostname=host)
     timings.tls_ms = milliseconds_since(phase_start)
-    connection = http.client.HTTPSConnection(host, port, timeout=timeout)
-    connection.sock = tls_socket
-    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     return TimedConnection(connection, path, timings, started)
 
 
@@ -137,7 +144,8 @@ def check_page(target):
         opened.connection.request("GET", opened.path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
         response = opened.connection.getresponse()
         check.ttfb_ms = milliseconds_since(phase_start)
-        check.response_ms = milliseconds_since(opened.started)
+        timings = opened.timings
+        check.response_ms = round(timings.dns_ms + timings.connect_ms + timings.tls_ms + check.ttfb_ms, 1)
         check.status = response.status
         received = 0
         while received < PAGE_MAX_BYTES:
@@ -336,17 +344,24 @@ def fetch_network():
         return Network()
 
 
+def check_pages():
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(TARGETS)) as pool:
+        checks = []
+        for target in TARGETS:
+            checks.append(pool.submit(check_page, target))
+            concurrent.futures.wait(checks[-1:], timeout=SITE_TURN_SECONDS)
+        return [check.result() for check in checks]
+
+
 def run_measurements(full, probe):
     """Returns the run as the JSON payload the API takes."""
     started_at = now_iso()
     start = time.monotonic()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(TARGETS) + len(PING_HOSTS) + 1) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(PING_HOSTS) + 1) as pool:
         network_future = pool.submit(fetch_network)
-        ping_futures = [pool.submit(measure_ping, host) for host in PING_HOSTS]
-        check_futures = [pool.submit(check_page, target) for target in TARGETS]
-        checks = [future.result() for future in check_futures]
-        pings = [future.result() for future in ping_futures]
+        pings = list(pool.map(measure_ping, PING_HOSTS))
         network = network_future.result()
+    checks = check_pages()
     upload = None
     if full:
         for target, check in zip(TARGETS, checks):

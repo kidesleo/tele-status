@@ -19,7 +19,7 @@ remote server ─────┘  (sent by the broadband server)    └── GE
 
 ## Runs
 
-A **light run** (every 15 minutes) sends one small request to each site. It records the DNS lookup, connection, encryption handshake and time to first byte. It also sends ten pings each to 1.1.1.1 and 8.8.8.8. It uses well under 1 MB.
+A **light run** (every 15 minutes) sends one small request to each site, one site at a time so no check slows another. A site that has not answered within 2 seconds keeps waiting while the next one starts. It records the DNS lookup, connection, encryption handshake and wait for the first byte; the response time is their sum. It also sends ten pings each to 1.1.1.1 and 8.8.8.8. It uses well under 1 MB.
 
 A **full run** (every 3 hours, in place of that quarter hour's light run) adds an 8-second download from each site that has a test file, on one connection. Cloudflare in Addis Ababa gets an 8-second download and an 8-second upload, each on four connections at once, because that pair measures the line itself.
 

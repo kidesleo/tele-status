@@ -2,9 +2,12 @@ import fcntl
 import http.client
 import io
 import json
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -432,6 +435,104 @@ class TransferTest(unittest.TestCase):
         transfer = measure.measure_transfer(measure.upload_repeatedly, "https://example.com/", 1)
         self.assertEqual(self.connection.send.call_count, 6)
         self.assertEqual((transfer.bytes, transfer.error), (6000, "HTTP 503"))
+
+
+class ResponseTimeTest(unittest.TestCase):
+    def setUp(self):
+        self.clock_seconds = 0.0
+        self.raw_socket = mock.Mock()
+        self.tls_context = mock.Mock()
+        self.tls_context.wrap_socket.side_effect = self.taking(0.030)
+        self.connection = mock.Mock()
+        self.connection.getresponse.side_effect = self.taking(0.040, mock.Mock(status=200, **{"read1.return_value": b""}))
+        mock.patch.object(measure.time, "monotonic", lambda: self.clock_seconds).start()
+        mock.patch.object(socket, "getaddrinfo", self.taking(0.010, [(None, None, None, None, ("192.0.2.1", 443))])).start()
+        mock.patch.object(socket, "create_connection", self.taking(0.020, self.raw_socket)).start()
+        mock.patch.object(ssl, "SSLContext", return_value=self.tls_context).start()
+        self.connection_class = mock.patch.object(http.client, "HTTPSConnection", return_value=self.connection)
+        self.connection_class.start()
+        measure.tls_context.cache_clear()
+        self.addCleanup(measure.tls_context.cache_clear)
+        self.addCleanup(mock.patch.stopall)
+
+    def taking(self, seconds, returned=None):
+        def step(*args, **kwargs):
+            self.clock_seconds += seconds
+            return returned
+        return step
+
+    def test_the_response_time_is_the_timed_steps_and_none_of_the_probes_own_work(self):
+        self.raw_socket.setsockopt.side_effect = self.taking(0.500)
+        check = measure.check_page(TARGETS[0])
+        self.assertEqual(
+            (check.timings.dns_ms, check.timings.connect_ms, check.timings.tls_ms, check.ttfb_ms, check.response_ms),
+            (10.0, 20.0, 30.0, 40.0, 100.0))
+        self.assertEqual(check.total_ms, 600.0)
+
+    def test_every_connection_of_a_run_shares_one_set_of_certificates(self):
+        self.connection_class.stop()
+        for url in ("https://one.example/", "https://two.example/", "https://three.example/"):
+            measure.open_https(url, True, 5)
+        self.assertEqual(ssl.SSLContext.call_count, 1)
+
+    def test_the_request_leaves_without_waiting_for_the_handshake_to_be_acknowledged(self):
+        measure.check_page(TARGETS[0])
+        self.raw_socket.setsockopt.assert_called_once_with(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.assertEqual(self.tls_context.wrap_socket.call_args.args, (self.raw_socket,))
+
+
+class RunOrderTest(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        self.checks_running = 0
+        self.most_checks_at_once = 0
+        self.lock = threading.Lock()
+        mock.patch.object(measure, "check_page", self.check_page).start()
+        mock.patch.object(measure, "measure_ping", self.measure_ping).start()
+        mock.patch.object(measure, "fetch_network", measure.Network).start()
+        mock.patch.object(measure, "SITE_TURN_SECONDS", 0.05).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def check_page(self, target):
+        with self.lock:
+            self.events.append(target.id)
+            self.checks_running += 1
+            self.most_checks_at_once = max(self.most_checks_at_once, self.checks_running)
+        self.answer(target)
+        with self.lock:
+            self.checks_running -= 1
+        return measure.Check(target.id)
+
+    def answer(self, target):
+        time.sleep(0.005)
+
+    def measure_ping(self, host):
+        time.sleep(0.02)
+        self.events.append("ping")
+        return measure.Ping(host)
+
+    def run_light(self):
+        return measure.run_measurements(False, ProbeIdentity("broadband", "Broadband", "Broadband", 50, "plan", 15))
+
+    def test_sites_are_checked_one_at_a_time_after_the_pings(self):
+        run = self.run_light()
+        self.assertEqual(self.events, ["ping"] * len(measure.PING_HOSTS) + [target.id for target in TARGETS])
+        self.assertEqual(self.most_checks_at_once, 1)
+        self.assertEqual([check["target"] for check in run["checks"]], [target.id for target in TARGETS])
+
+    def test_sites_that_never_answer_do_not_hold_up_the_ones_after_them(self):
+        every_site_started = threading.Event()
+
+        def answer(target):
+            if target is TARGETS[-1]:
+                every_site_started.set()
+            self.assertTrue(every_site_started.wait(5), "a later site waited for one that hangs")
+
+        self.answer = answer
+        started = time.monotonic()
+        run = self.run_light()
+        self.assertEqual([check["target"] for check in run["checks"]], [target.id for target in TARGETS])
+        self.assertLess(time.monotonic() - started, len(TARGETS) * 0.05 + 1)
 
 
 class ZipappTest(unittest.TestCase):
