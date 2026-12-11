@@ -827,14 +827,22 @@ function renderMapSwitch(columns) {
   }
 }
 
+function staleNote(probe, mayLosePower) {
+  const since = `No new results from ${probe.label} since ${clockTime(probe.latest.started_at)}`;
+  return mayLosePower
+    ? `${since}. That connection may be offline or without power, so its results are out of date.`
+    : `${since}, so its results are out of date.`;
+}
+
 function renderSources(probes) {
   const isStale = (probe) => minutesSince(probe.latest.started_at) > (probe.interval_minutes ?? DEFAULT_INTERVAL_MINUTES) + STALE_GRACE_MINUTES;
   $("sources").innerHTML = probes.map((probe) =>
     `<li data-state="${isStale(probe) ? "fair" : "good"}" title="Last checked at ${clockTime(probe.latest.started_at)}"><span><b>${escapeHtml(probe.label)}</b>${probe.plan_mbps != null ? `, ${escapeHtml(planText(probe))}` : ""}</span><span>${relativeTime(probe.latest.started_at)}</span></li>`).join("");
   const stale = probes.filter(isStale);
   $("stale").hidden = !stale.length;
-  $("stale").textContent = stale.map((probe) =>
-    `No new results from ${probe.label} since ${clockTime(probe.latest.started_at)}. That connection may be offline or without power, so its results are out of date.`).join(" ");
+  // The API sorts probes by interval. The one that runs most often is the server that starts the remote runs;
+  // the others sit in data centers.
+  $("stale").textContent = stale.map((probe) => staleNote(probe, probe === probes[0])).join(" ");
 }
 
 function pingTo(run, host) {
