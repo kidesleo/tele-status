@@ -2,6 +2,7 @@ import fcntl
 import http.client
 import io
 import json
+import os
 import socket
 import ssl
 import subprocess
@@ -18,7 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tele_status import __main__ as cli, config, measure, remote, spool  # noqa: E402
-from tele_status.aletcloud import AletCloud  # noqa: E402
+from tele_status.aletcloud import AletCloud, seconds_until_start_request  # noqa: E402
 from tele_status.config import AletCloudConfig, ConfigError, ProbeIdentity  # noqa: E402
 from tele_status.limits import PAGE_MAX_BYTES  # noqa: E402
 from tele_status.targets import TARGETS, Target  # noqa: E402
@@ -33,16 +34,18 @@ REMOTE_SETTINGS = {
 SAMPLE_RUN = {"run_id": "r1", "started_at": "2026-12-09T10:07:00Z", "probe": "datacenter"}
 
 
-def scripted_cloud(*statuses):
+def scripted_cloud(*statuses, charge_second=None):
     """The real AletCloud class, so its polling runs, with the API replaced by a scripted status list."""
 
     class ScriptedCloud(AletCloud):
         def __init__(self):
-            super().__init__(AletCloudConfig("token", 1))
+            super().__init__(AletCloudConfig("token", 1, charge_second=charge_second))
             self.upcoming = list(statuses)
             self.current = statuses[0]
             self.calls = []
+            self.fail_start = False
             self.fail_stop = False
+            self.started_at_clock = None
 
         def status(self):
             if self.upcoming:
@@ -51,6 +54,9 @@ def scripted_cloud(*statuses):
 
         def start(self):
             self.calls.append("start")
+            self.started_at_clock = time.monotonic()
+            if self.fail_start:
+                raise TimeoutError("startVm did not answer")
             self.current = "RUNNING"
 
         def stop(self):
@@ -128,6 +134,40 @@ class RemoteServerRuleTest(StateTestCase):
         self.assertEqual(self.kept, [SAMPLE_RUN])
         self.assertTrue(remote.MARKER.exists())
 
+    def test_sends_the_start_so_it_is_answered_just_after_the_charge(self):
+        cloud = scripted_cloud("STOPPED", charge_second=56)
+        mock.patch("time.time", return_value=1_800_000_000 + 17).start()
+        self.measure(cloud)
+        self.assertEqual(cloud.started_at_clock, 30)
+
+    def test_leaves_alone_a_server_someone_started_during_the_wait_for_the_charge(self):
+        cloud = scripted_cloud("STOPPED", "RUNNING", charge_second=56)
+        mock.patch("time.time", return_value=1_800_000_000 + 17).start()
+        self.measure(cloud)
+        self.assertEqual(cloud.calls, [])
+        self.assertFalse(remote.MARKER.exists())
+
+    def test_starts_at_once_when_no_charge_second_is_set(self):
+        cloud = scripted_cloud("STOPPED")
+        self.measure(cloud)
+        self.assertEqual(cloud.started_at_clock, 0)
+
+    def test_keeps_watching_a_server_whose_start_was_never_answered(self):
+        cloud = scripted_cloud("STOPPED")
+        cloud.fail_start = True
+        with self.assertRaises(TimeoutError):
+            self.measure(cloud)
+        self.assertEqual(cloud.calls, ["start", "stop"])
+        self.assertTrue(remote.MARKER.exists())
+
+    def test_keeps_watching_a_server_that_never_came_up(self):
+        cloud = scripted_cloud("STOPPED")
+        cloud.start = lambda: cloud.calls.append("start")
+        with self.assertRaises(TimeoutError):
+            self.measure(cloud)
+        self.assertEqual(cloud.calls, ["start", "stop"])
+        self.assertTrue(remote.MARKER.exists())
+
     def test_without_aletcloud_the_server_is_never_started_or_stopped(self):
         settings = {key: value for key, value in self.settings.items() if not key.startswith("ALETCLOUD_")}
         aletcloud = mock.patch.object(remote, "AletCloud").start()
@@ -147,6 +187,29 @@ class RemoteServerRuleTest(StateTestCase):
         remote.cleanup_remote(self.settings)
         self.assertEqual(cloud.calls, ["stop"])
         self.assertFalse(remote.MARKER.exists())
+
+    def test_cleanup_stops_a_server_whose_unanswered_start_took_effect_later(self):
+        cloud = scripted_cloud("STOPPED")
+        cloud.fail_start = True
+        with self.assertRaises(TimeoutError):
+            self.measure(cloud)
+        cloud.calls.clear()
+        cloud.current = "RUNNING"
+        remote.cleanup_remote(self.settings)
+        self.assertEqual(cloud.calls, ["stop"])
+        self.assertFalse(remote.MARKER.exists())
+
+    def test_cleanup_keeps_the_marker_of_a_stopped_server_for_half_an_hour(self):
+        cloud = scripted_cloud("STOPPED")
+        mock.patch.object(remote, "AletCloud", return_value=cloud).start()
+        remote.MARKER.write_text("start never answered")
+        remote.cleanup_remote(self.settings)
+        self.assertTrue(remote.MARKER.exists())
+        half_an_hour_ago = time.time() - remote.UNCONFIRMED_START_WATCH_SECONDS
+        os.utime(remote.MARKER, (half_an_hour_ago, half_an_hour_ago))
+        remote.cleanup_remote(self.settings)
+        self.assertFalse(remote.MARKER.exists())
+        self.assertEqual(cloud.calls, [])
 
     def test_cleanup_waits_its_turn_while_a_run_holds_the_lock(self):
         cloud = scripted_cloud("RUNNING")
@@ -188,6 +251,16 @@ class RemoteRunTest(StateTestCase):
         with self.assertRaises(TimeoutError):
             cli.command_remote(args, settings)
         self.assertEqual(len(spooled.waiting()), 1)
+
+
+class ChargeSecondTest(unittest.TestCase):
+    def test_the_start_request_goes_out_nine_seconds_before_the_charge(self):
+        for second_of_minute, wait in ((17, 30), (47, 0), (47.5, 59.5), (56, 51), (3, 44)):
+            with self.subTest(second_of_minute=second_of_minute):
+                self.assertEqual(seconds_until_start_request(second_of_minute, 56), wait)
+
+    def test_a_charge_early_in_the_minute_wraps_to_the_minute_before(self):
+        self.assertEqual(seconds_until_start_request(40, 3), 14)
 
 
 class AletCloudSessionTest(unittest.TestCase):
@@ -328,6 +401,11 @@ class ValidationTest(unittest.TestCase):
 
     def test_aletcloud_needs_both_settings_or_neither(self):
         self.assertIsNone(AletCloudConfig.from_settings({}))
+        both = {"ALETCLOUD_TOKEN": "token", "ALETCLOUD_VM_ID": "1"}
+        self.assertIsNone(AletCloudConfig.from_settings(both).charge_second)
+        self.assertEqual(AletCloudConfig.from_settings(both | {"ALETCLOUD_CHARGE_SECOND": "56"}).charge_second, 56)
+        with self.assertRaises(ConfigError):
+            AletCloudConfig.from_settings(both | {"ALETCLOUD_CHARGE_SECOND": "60"})
         for half in ({"ALETCLOUD_TOKEN": "token"}, {"ALETCLOUD_VM_ID": "1"}):
             with self.assertRaises(ConfigError):
                 AletCloudConfig.from_settings(half)

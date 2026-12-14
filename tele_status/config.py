@@ -126,13 +126,19 @@ class AletCloudConfig:
     token: str
     vm_id: int
     endpoint: str = "https://mcp.aletcloud.com/mcp"
+    charge_second: int | None = None
+
+    def __post_init__(self):
+        if self.charge_second is not None and not 0 <= self.charge_second <= 59:
+            raise ConfigError(f"ALETCLOUD_CHARGE_SECOND must be from 0 to 59, not {self.charge_second}")
 
     @classmethod
     def from_settings(cls, settings):
         if not {"ALETCLOUD_TOKEN", "ALETCLOUD_VM_ID"} & settings.keys():
             return None
         token, _ = require(settings, "ALETCLOUD_TOKEN", "ALETCLOUD_VM_ID")
-        return cls(token, number(settings, "ALETCLOUD_VM_ID", int), settings.get("ALETCLOUD_ENDPOINT", cls.endpoint))
+        return cls(token, number(settings, "ALETCLOUD_VM_ID", int), settings.get("ALETCLOUD_ENDPOINT", cls.endpoint),
+                   number(settings, "ALETCLOUD_CHARGE_SECOND", int))
 
 
 def local_probe(settings, overrides):
