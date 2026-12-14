@@ -6,6 +6,16 @@ import urllib.request
 from .limits import USER_AGENT, VERSION
 
 STATUS_WAIT_SECONDS = 180
+STATUS_POLL_SECONDS = 2
+FASTEST_START_ANSWER_SECONDS = 11
+SECONDS_PAST_CHARGE = 2
+
+
+def seconds_until_start_request(second_of_minute, charge_second):
+    """AletCloud charges a running server once a minute, always at the same second, and counts a server as running
+    from the moment startVm answers, 11 to 17 s after it is sent. A start request sent this many seconds from now
+    is answered just after the charge, so the server has almost a minute before its first one."""
+    return (charge_second + SECONDS_PAST_CHARGE - FASTEST_START_ANSWER_SECONDS - second_of_minute) % 60
 
 
 class AletCloud:
@@ -85,6 +95,13 @@ class AletCloud:
     def status(self):
         return self.call("getVm", {"vmId": self.config.vm_id})["status"]
 
+    def still_stopped_after_waiting_for_charge(self):
+        """Someone else can start the server during the wait, so its status is read again after it."""
+        if self.config.charge_second is None:
+            return True
+        time.sleep(seconds_until_start_request(time.time() % 60, self.config.charge_second))
+        return self.status() == "STOPPED"
+
     def start(self):
         self.call("startVm", {"vmId": self.config.vm_id})
 
@@ -97,5 +114,5 @@ class AletCloud:
             status = self.status()
             if status in wanted:
                 return status
-            time.sleep(5)
+            time.sleep(STATUS_POLL_SECONDS)
         raise TimeoutError(f"VM {self.config.vm_id} did not reach {' or '.join(wanted)} within {STATUS_WAIT_SECONDS} s")

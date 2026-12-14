@@ -72,6 +72,7 @@ Settings live in `~/.config/tele-status/env`. Environment variables with the sam
 | `REMOTE_PROBE_SHORT_LABEL`, `REMOTE_PLAN_MBPS`, `REMOTE_PLAN_KIND` | as above | The same as the `TELE_STATUS_` settings, for the remote server. |
 | `REMOTE_INTERVAL_MINUTES` | `180` | How often the remote server runs. |
 | `ALETCLOUD_TOKEN`, `ALETCLOUD_VM_ID` | none | Set both to start and stop an AletCloud VM around each remote run. |
+| `ALETCLOUD_CHARGE_SECOND` | none | The second of each minute at which AletCloud charges a running VM, 0 to 59. When set, the VM is started just after it. |
 
 ## How AI was used
 

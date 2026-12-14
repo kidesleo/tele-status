@@ -37,6 +37,9 @@ A **remote run** (every 3 hours, seven minutes after the broadband full run) is 
 - The probe stops it afterwards only if this run started it, even when the measurement fails.
 - The run is saved before the stop, so a failed stop cannot lose it.
 - `remote-cleanup`, run after every broadband run, stops a VM that an earlier run left on after a crash or power cut.
+- A start request that AletCloud never answers can still take effect minutes later. `remote-cleanup` keeps checking for half an hour after one and stops the VM if it came up.
+
+AletCloud charges a running VM once a minute, always at the same second, and counts it as running from the moment the start request is answered, 11 to 17 seconds after it is sent. If `ALETCLOUD_CHARGE_SECOND` is set, the probe waits up to a minute and sends the start 9 seconds before that second, so the answer lands just after a charge. A run that keeps the VM on for under three minutes then pays for two minutes, not three. To find the second, look at the times of the per-minute usage deductions in the account's transaction history. A shutdown from inside the VM does not stop the charge: AletCloud boots it again within seconds.
 
 ## The spool
 
